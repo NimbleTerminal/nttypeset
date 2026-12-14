@@ -2,9 +2,11 @@
 
 ## Unreleased
 
-- Update Go dependencies, including oksvg v0.1.7, rasterx v0.1.1 and ntmediabox v0.3.0. The demos now use booba v0.14.0 and upstream Bubble Tea v2.3.0 on all platforms.
+## v0.4.0 - 2026-12-13
 
-- Add the `Code` style: text set on a padded chip of the palette's Code color, one chip a line where it wraps. The goldmark builder gives inline code `Mono|Code`, so it stands apart from prose as it does in terminal Markdown.
+- Add the `Code` style for a padded, rounded background on each line of inline code. The goldmark adapter now applies `Mono|Code` to code spans.
+- Update Go dependencies, including oksvg v0.1.7, rasterx v0.1.1, x/image v0.49.0, and ntmediabox v0.3.0.
+- Update the demos to booba v0.14.0 and ntpicture v0.3.1. Native and WebAssembly builds now use upstream Bubble Tea v2.3.0 without a separate Go workspace.
 
 ## v0.3.0 - 2026-11-06
 
