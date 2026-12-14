@@ -133,7 +133,6 @@ tasks:
   build-wasm:
     desc: Build the browser demos into web/demos/
     env:
-      GOWORK: '{{.ROOT_DIR}}/wasm.work'
       GOOS: js
       GOARCH: wasm
       CGO_ENABLED: '0'
@@ -170,7 +169,6 @@ tasks:
   test-wasm:
     desc: Test the examples module under js/wasm with Node
     env:
-      GOWORK: '{{.ROOT_DIR}}/wasm.work'
       GOOS: js
       GOARCH: wasm
       CGO_ENABLED: '0'
@@ -179,7 +177,6 @@ tasks:
   vulncheck-wasm:
     desc: Scan the browser build's dependencies (requires network)
     env:
-      GOWORK: '{{.ROOT_DIR}}/wasm.work'
       GOOS: js
       GOARCH: wasm
       CGO_ENABLED: '0'

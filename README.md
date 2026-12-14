@@ -45,13 +45,13 @@ An individual line must fit 64 KiB and the ordinary paragraph rune limit.
 
 ## SVG rendering dependencies
 
-`nttypeset/raster` imports `github.com/NimbleMarkets/oksvg` (`v0.1.6`) directly
+`nttypeset/raster` imports `github.com/NimbleMarkets/oksvg` (`v0.1.7`) directly
 and uses `rasterx` to rasterize glyph outlines and SVG glyphs embedded in fonts.
 This repository pins our `rasterx` fork through a `replace` directive in both Go
 modules:
 
 ```go
-replace github.com/srwiley/rasterx => github.com/neomantra/rasterx v0.1.0
+replace github.com/srwiley/rasterx => github.com/neomantra/rasterx v0.1.1
 ```
 
 Go does not inherit replacements from dependencies. To use the same `rasterx`

@@ -53,19 +53,11 @@ func run() error {
 		env []string
 	}
 	var builds []build
-	for _, platform := range platforms {
-		builds = append(builds, build{"", []string{"GOOS=" + platform[0], "GOARCH=" + platform[1]}})
-	}
-	// The demos are their own module: natively on every platform too, and
-	// for the browser through the workspace that swaps in the Bubble Tea
-	// fork.
-	for _, platform := range platforms {
-		if platform == [2]string{"js", "wasm"} {
-			continue
+	for _, dir := range []string{"", "examples"} {
+		for _, platform := range platforms {
+			builds = append(builds, build{dir, []string{"GOWORK=off", "GOOS=" + platform[0], "GOARCH=" + platform[1]}})
 		}
-		builds = append(builds, build{"examples", []string{"GOWORK=off", "GOOS=" + platform[0], "GOARCH=" + platform[1]}})
 	}
-	builds = append(builds, build{"examples", []string{"GOOS=js", "GOARCH=wasm", "GOWORK=" + mustWorkspace()}})
 	for _, bd := range builds {
 		cmd := exec.Command("go", "list", "-deps", "-f", format, "./...")
 		cmd.Dir, cmd.Env = bd.dir, append(os.Environ(), bd.env...)
@@ -177,14 +169,6 @@ func section(b *bytes.Buffer, title, note string, text []byte) {
 	b.WriteString("```\n")
 	b.Write(bytes.TrimRight(text, "\n"))
 	b.WriteString("\n```\n\n")
-}
-
-func mustWorkspace() string {
-	p, err := filepath.Abs("wasm.work")
-	if err != nil {
-		panic(err)
-	}
-	return p
 }
 
 const goTextRenderLicense = `This project is provided under the terms of the UNLICENSE or

@@ -31,9 +31,7 @@ task clean               # remove generated artifacts and installed QA tools
 
 Install [Go Task](https://taskfile.dev) and a C compiler for the race detector.
 The site checks need Node 24. `task --list-all` lists maintenance tasks. CI runs
-on Linux and macOS. Tasks explicitly use `GOWORK=off`, except `build-wasm`,
-`test-wasm` and `vulncheck-wasm`, which point `GOWORK` at `wasm.work`; the site
-tasks that call them run under `GOWORK=off`.
+on Linux and macOS. All tasks use `GOWORK=off`.
 
 `task vulncheck` installs govulncheck v1.9.0 into `.task/bin` and scans the
 module. It requires network access to the Go vulnerability database; failures
@@ -71,8 +69,8 @@ output needs that check before release.
 
 ## Dependencies
 
-The core depends on go-text typesetting v0.3.5, NimbleMarkets/oksvg v0.1.6,
-rasterx, chroma v2.27.0, and x/image v0.47.0 (with shaped-run outline, bitmap,
+The core depends on go-text typesetting v0.3.5, NimbleMarkets/oksvg v0.1.7,
+rasterx, chroma v2.27.0, and x/image v0.49.0 (with shaped-run outline, bitmap,
 and SVG glyph rendering in `raster` adapted from `go-text/render` v0.2.1).
 The worker API also depends on ntmediabox v0.1.0 and its ntconfine dependencies.
 goldmark appears only in the `goldmark` subpackage. It never depends on
@@ -82,9 +80,9 @@ examples module pins ntfonts, ntpicture, Bubble Tea, bubbles and booba
 (`nimbleterminal.dev/booba`). The notices cover the library, adapted code, the demos and the browser runtime
 (booba, ntwebterm, ghostty and pako), since the site distributes them.
 
-Glyph and SVG rendering imports `github.com/NimbleMarkets/oksvg` v0.1.6
+Glyph and SVG rendering imports `github.com/NimbleMarkets/oksvg` v0.1.7
 directly and pins the `rasterx` fork (`github.com/srwiley/rasterx =>
-github.com/neomantra/rasterx v0.1.0`) through matching versioned replacements
+github.com/neomantra/rasterx v0.1.1`) through matching versioned replacements
 in both `go.mod` files; see the
 [consumer setup](README.md#svg-rendering-dependencies). Keep both `go.mod`
 files in sync and validate native and browser builds with `task ci` after
@@ -102,11 +100,8 @@ They are compiled to js/wasm and shown through booba and ntwebterm. The
 site is the `web/` directory: `index.html`, `site.js`, `site.css` and
 `licenses/` are source, and everything else the build puts there is output.
 
-`wasm.work` is a Go workspace used only for js/wasm builds. It swaps upstream
-Bubble Tea for a browser fork, because upstream does not run in a browser.
-Native builds and `GOWORK=off` tasks never see it. `go work sync` bumps the root
-`go.mod` to the workspace's Go version; revert that so the library minimum stays
-`go 1.26.8`.
+Browser and native builds use the same upstream Bubble Tea version from
+`examples/go.mod`.
 
 ```sh
 task build-wasm          # web/demos/{typeset,specimen,hackernews}.wasm

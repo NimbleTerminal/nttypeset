@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import vm from 'node:vm';
 import { setTimeout as delay } from 'node:timers/promises';
+import { stripVTControlCharacters } from 'node:util';
 const demo = process.argv[2];
 assert.ok(['typeset', 'specimen', 'hackernews'].includes(demo));
 vm.runInThisContext(await readFile('web/wasm_exec.js', 'utf8'));
@@ -59,11 +60,13 @@ try {
   // The help row always ends with Quit, even when it truncates the rest.
   bubbletea_resize(100, 40);
   let output = '';
-  for (let n = 0; n < 100 && !output.includes('Quit'); n++) {
+  // Bubble Tea can toggle autowrap before the last character in the row.
+  const hasQuit = () => stripVTControlCharacters(output).includes('Quit');
+  for (let n = 0; n < 100 && !hasQuit(); n++) {
     await delay(25);
     output += bubbletea_read();
   }
-  assert.ok(output.includes('Quit'), 'initial terminal view rendered');
+  assert.ok(hasQuit(), 'initial terminal view rendered');
   assert.ok(output.includes('\x1b]7501;?'), 'application queries action support');
   bubbletea_write('\x1b]7501;?\x1b\\');
   let report;

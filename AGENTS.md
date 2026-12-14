@@ -32,9 +32,7 @@ Longer-form docs: `README.md` (overview), `DEVELOP.md` (tooling and releases),
 ## Commands
 
 All tasks run through [Go Task](https://taskfile.dev) (`Taskfile.yml`). Tasks
-set `GOWORK=off`, except `build-wasm`, `test-wasm` and `vulncheck-wasm`, which
-use `wasm.work`; the site tasks that call them run under `GOWORK=off`. The site
-checks need Node 24.
+set `GOWORK=off`. The site checks need Node 24.
 
 ```sh
 task ci                  # full gate, same as GitHub Actions (vulncheck needs network)
@@ -67,23 +65,21 @@ GOWORK=off go test -mod=readonly -run 'TestName' .
 Two Go modules: the library, `nimbleterminal.dev/nttypeset`, and
 `examples/` (`nimbleterminal.dev/nttypeset/examples`), which holds the demos and
 replaces nttypeset with the parent directory so it tracks the working tree.
-The browser build uses `wasm.work`, a workspace that swaps in a browser Bubble
-Tea fork for js/wasm builds only; native builds use the upstream Bubble Tea.
+Native and browser builds use upstream Bubble Tea from `examples/go.mod`.
 Never add sibling `replace` directives: ntfonts and ntpicture are pinned by
 version.
 
 Glyph outline and SVG glyph rendering in `raster` (adapted from
-`go-text/render` v0.2.1) imports `github.com/NimbleMarkets/oksvg v0.1.6`
+`go-text/render` v0.2.1) imports `github.com/NimbleMarkets/oksvg v0.1.7`
 directly and uses a versioned replacement for `rasterx`:
-`github.com/srwiley/rasterx => github.com/neomantra/rasterx v0.1.0`.
+`github.com/srwiley/rasterx => github.com/neomantra/rasterx v0.1.1`.
 Keep this replacement identical in root and examples `go.mod`; dependency
-replacements are not inherited. The browser workspace uses this module
-replacement too. Use published versions, never sibling paths. Consumers that
+replacements are not inherited. Use published versions, never sibling paths. Consumers that
 want the `rasterx` fork add the replacement to their own main module; keep the
 README instructions current when changing pins.
 
-Dependencies: go-text typesetting v0.3.5, NimbleMarkets/oksvg v0.1.6, rasterx,
-chroma v2.27.0, and x/image v0.47.0. goldmark v1.8.7 and goldmark-emoji v1.0.6
+Dependencies: go-text typesetting v0.3.5, NimbleMarkets/oksvg v0.1.7, rasterx,
+chroma v2.27.0, and x/image v0.49.0. goldmark v1.8.7 and goldmark-emoji v1.0.6
 are allowed only in the `goldmark` subpackage. The library never imports
 ntpicture, Bubble Tea, ntfonts, or gloss; the examples module imports all but
 gloss, and adds booba (`nimbleterminal.dev/booba`) and bubbles for the browser build.
@@ -130,7 +126,6 @@ Other packages:
 | `examples/internal/pixels` | The demos' shared test helper: counts pixels that differ from a colour. |
 | `web/` | The Pages site: `index.html`, `site.js`, `site.css` and `licenses/` are source; `demos/`, `booba/`, `ntwebterm/`, `ghostty-web/` and the copied files are build output. |
 | `scripts/` | Node scripts: `check-site.mjs` checks the built site; `smoke-demo.mjs` runs a demo's wasm under Node. |
-| `wasm.work` | The Go workspace for js/wasm builds; swaps in the browser Bubble Tea fork. |
 | `testdata/` | Fixtures for tests. |
 
 ## Invariants

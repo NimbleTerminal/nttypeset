@@ -46,9 +46,8 @@ func (k Keys) View(width int) string {
 	separator := h.Styles.ShortSeparator.Inline(true).Render(h.ShortSeparator)
 	row := quit
 	if room := width - ansi.StringWidth(separator) - ansi.StringWidth(quit); room > 0 {
-		// ShortHelpView lets an item through when it does not fit and the
-		// ellipsis does not either, so cut its result too.
-		h.SetWidth(room)
+		// Truncate the full row once. Width-limited ShortHelpView can
+		// silently omit bindings when the last visible item fits exactly.
 		if rest := ansi.Truncate(h.ShortHelpView(shown), room, h.Ellipsis); rest != "" {
 			row = rest
 			if quit != "" {
