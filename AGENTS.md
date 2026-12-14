@@ -8,7 +8,7 @@ Guidance for coding agents working in this repository.
 blocks and styled spans and rasters viewports into `*image.RGBA`. It has
 incremental layout, a shaping engine with bounded caches, a glyph-mask
 rasterizer, logical selection, and link and image hit areas. It was extracted
-from gloss's `--typeset` view. Develop with Go 1.27.3; the module minimum is
+from gloss's `--typeset` view. Develop with Go 1.27.5; the module minimum is
 Go 1.26.8.
 
 What it is not:

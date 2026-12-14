@@ -1,6 +1,6 @@
 # Development
 
-Use Go 1.27.3 for development and CI (the module minimum is Go 1.26.8). The
+Use Go 1.27.5 for development and CI (the module minimum is Go 1.26.8). The
 library is one module; `examples/` is a second module holding the demos, with a
 `replace` to the parent directory. The demos also build for the browser; see
 [Browser site](#browser-site). Installed QA tools live in `.task/bin/` and
