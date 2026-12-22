@@ -6,6 +6,7 @@
 - Draw combining accents over their letters. The rasterizer applied a glyph's offset twice, and a cached accent kept the offset of its first use.
 - Set a letter and its accents in one font when any has both, so that they stay together where the look's font has only one of them.
 - Center an accent over its letter when the font has no position for the two, such as Literata for x̄.
+- Keep scaled images in a cache of at most `Limits.ImageCache` bytes, 32 MiB by default, instead of scaling them for every raster. An `Image.Still`'s pixels must not change while a `Layout` shows it.
 - goldmark: Break lines at `<br>`, keep list numbers that start at 0, show the markers of empty list items, and indent rules in quotes and lists.
 - Enforce `Limits.Deadline` inside a block, not only between blocks, and `Limits.Operations` while laying out a plain table.
 - Bound a raster's glyph tiles by the picture: a glyph or bitmap/SVG run larger than the picture is rendered only where the picture is. Edges of glyphs over about 170 pixels per em can differ from v0.4.0: by 1 of 255 levels at 275 pixels per em, 10 at 875 and about 50 at 4,000.

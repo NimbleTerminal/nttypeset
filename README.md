@@ -187,8 +187,8 @@ a layout 262,144 glyphs and 32,768 display-list entries, and a raster 32 Mi
 pixels with text at no more than 4,096 pixels per em; a block's size is at most
 1,024 layout pixels and never negative, and layout stops after 15 s. Limits can be lowered with `WithLimits`, never
 raised, and exceeding one is a `*LimitError` that matches `ErrLimit`. The shaped
-run cache and the glyph-mask cache are each capped at 32 MiB, and no panic
-crosses the public API, including on corrupt font bytes.
+run cache, the glyph-mask cache and the cache of scaled images are each capped
+at 32 MiB, and no panic crosses the public API, including on corrupt font bytes.
 
 ## Styled sections and source IDs
 

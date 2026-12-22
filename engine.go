@@ -3,6 +3,7 @@ package nttypeset
 import (
 	"context"
 	"errors"
+	"image"
 	"slices"
 	"strconv"
 	"time"
@@ -37,8 +38,8 @@ func WithLook(name, override string) Option {
 // above its default uses the default, so a limit can only be made tighter.
 func WithLimits(l Limits) Option { return func(o *options) { o.limits = l } }
 
-// Engine owns faces, the shaper, the shaped-run cache and the glyph-mask
-// cache. It is not safe for concurrent use: a caller serializes it. Use
+// Engine owns faces, the shaper, the shaped-run cache, the glyph-mask cache and
+// the cache of scaled images. It is not safe for concurrent use: a caller serializes it. Use
 // NewEngine; the zero Engine is not usable.
 type Engine struct {
 	src        FaceSource
@@ -50,9 +51,13 @@ type Engine struct {
 	cache      map[string]*shaped
 	cacheBytes int
 	rasterizer *raster.Rasterizer
-	limits     Limits
-	ctx        context.Context
-	stopAt     time.Time // When the layout in progress is out of time; zero between layouts.
+	// scaled holds images at the sizes they are drawn, nil at a size drawn once.
+	scaled      map[scaledKey]*image.RGBA
+	scaledBytes int
+	layouts     uint64 // Layouts made, which gives each its id.
+	limits      Limits
+	ctx         context.Context
+	stopAt      time.Time // When the layout in progress is out of time; zero between layouts.
 	// fontGeneration counts font changes; a Layout made before the latest
 	// one is stale.
 	fontGeneration int
@@ -84,13 +89,14 @@ func NewEngine(opts ...Option) (*Engine, error) {
 		fontKey:    FontKey(o.name, o.override),
 		cache:      map[string]*shaped{},
 		rasterizer: raster.New(limits.GlyphCache),
+		scaled:     map[scaledKey]*image.RGBA{},
 		limits:     limits,
 	}, nil
 }
 
 // SetFonts switches to another look. It returns false and does nothing when
-// the look is the current one. Otherwise it clears the shape cache and the
-// glyph-mask cache and returns true. On error the engine is as it was.
+// the look is the current one. Otherwise it clears the engine's caches and
+// returns true. On error the engine is as it was.
 //
 // A font change invalidates every Layout made from the engine: their methods
 // that can lay out or raster return an error from then on, and the caller
@@ -114,6 +120,8 @@ func (e *Engine) SetFonts(name, override string) (changed bool, err error) {
 	e.cache = map[string]*shaped{}
 	e.cacheBytes = 0
 	e.rasterizer.Clear()
+	clear(e.scaled)
+	e.scaledBytes = 0
 	e.fontGeneration++
 	return true, nil
 }

@@ -121,7 +121,8 @@ func (s Bounds) Offset(available, width int) int {
 // Image is a reserved rectangle. Still is drawn by Raster unless Animated and
 // the raster omits animated images; a nil Still (including a nil pointer
 // stored in the interface), or one with empty Bounds, draws the block's Spans
-// as a placeholder. Key is reported back by Layout.Images.
+// as a placeholder. Key is reported back by Layout.Images. The engine keeps
+// scaled copies, so a Still's pixels must not change while a Layout shows it.
 type Image struct {
 	Key      string
 	Still    image.Image
