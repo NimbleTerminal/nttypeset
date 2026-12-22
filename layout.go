@@ -1,6 +1,7 @@
 package nttypeset
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -559,51 +560,39 @@ func (l *Layout) block() {
 		segments, left, right := l.openSections()
 		l.starts = append(l.starts, l.y)
 		b := &l.doc.Blocks[l.next]
+		style := b.style(l.next == 0, left != 0 || right != 0)
 		l.next++
 		l.para = 0
-		x := Margin + b.Indent + left
-		l.lineHeight = 0
-		if b.Format != nil {
-			l.lineHeight = b.Format.LineHeight
-			l.y += b.Format.SpaceBefore + b.Format.Padding.Top
-			x += b.Format.Padding.Left
-			right += b.Format.Padding.Right
-		}
-		size := b.Size
-		if size == 0 {
-			size = 25
-		}
+		l.lineHeight = style.LineHeight
+		size := cmp.Or(b.Size, 25)
 		if size < 0 {
 			panic(&LimitError{What: "typeset block size is negative", Limit: 0})
 		}
 		if size > maxBlockSize {
 			panic(&LimitError{What: fmt.Sprintf("typeset block size exceeds %s pixels", groupDigits(maxBlockSize)), Limit: maxBlockSize})
 		}
+		l.y += style.SpaceBefore
+		box := image.Rectangle{Min: image.Pt(Margin+b.Indent+left, l.y)}
+		l.y += style.Padding.Top
 		if l.numbers && l.doc.Lines {
-			x += l.gutterWidth(size)
+			box.Min.X += l.gutterWidth(size)
 			l.number(l.next, size)
 		}
-		minimumWidth := 32
-		if left != 0 || right != 0 || b.Format != nil {
-			minimumWidth = 1
-		}
-		width := max(minimumWidth, l.width-Margin-x-right)
+		padding := style.Padding.Left + style.Padding.Right
+		box.Max.X = box.Min.X + max(style.minWidth, l.width-Margin-right-box.Min.X)
 		if l.chop && l.doc.Lines {
-			width = 1 << 24
+			box.Max.X = box.Min.X + 1<<24 + padding
 		}
-		boxX := x
+		x, width := box.Min.X+style.Padding.Left, max(1, box.Dx()-padding)
 		switch b.Kind {
 		case KindRule:
 			l.rect(image.Rect(x, l.y, x+width, l.y+2), fillBorder)
-			if b.Format != nil {
-				l.y += 2
-			}
-			l.y += blockGap(b, 20)
+			l.y += 2
 		case KindImage:
 			if b.Image == nil || noStill(b.Image.Still) {
-				ops, h := l.text(b.Spans, placeholderSize(b), x, l.y, width)
+				ops, h := l.text(b.Spans, cmp.Or(b.Size, 20), x, l.y, width)
 				l.ops = append(l.ops, ops...)
-				l.y += h + blockGap(b, 20)
+				l.y += h
 				break
 			}
 			im := b.Image
@@ -613,39 +602,22 @@ func (l *Layout) block() {
 			h := max(1, ih*w/iw)
 			x += im.Bounds.Offset(width, w)
 			l.ops = append(l.ops, operation{rect: image.Rect(x, l.y, x+w, l.y+h), asset: im.Still, destination: im.Key, animated: im.Animated, href: b.Href, block: l.next - 1})
-			l.y += h + blockGap(b, 20)
+			l.y += h
 		case KindTable:
-			l.table(b, x, width)
+			if !l.table(b, size, x, width) {
+				style.SpaceAfter = 0
+			}
 		default:
-			if b.Kind == KindHeading && l.next > 1 && b.Format == nil {
-				l.y += 16
-			}
-			inset := 0
-			if b.Kind == KindCode && b.Format == nil {
-				inset = 16
-			}
-			ops, h := l.text(b.Spans, size, x+inset, l.y+inset, max(1, width-inset*2))
-			if b.Kind == KindCode && b.Format == nil {
-				l.rect(image.Rect(x, l.y, x+width, l.y+h+32), fillCode)
-			}
+			ops, h := l.text(b.Spans, size, x, l.y, width)
 			l.ops = append(l.ops, ops...)
-			l.y += h + 2*inset
-			if b.Kind != KindLine {
-				l.y += blockGap(b, 16)
-			}
+			l.y += h
 		}
-		if b.Format != nil {
-			l.y += b.Format.Padding.Bottom
-			if b.Kind == KindLine {
-				l.y += b.Format.SpaceAfter
-			}
-			if b.Format.Background.A != 0 {
-				content := append([]operation(nil), l.ops[ops:]...)
-				l.ops = l.ops[:ops]
-				l.solid(image.Rect(boxX-b.Format.Padding.Left, l.starts[len(l.starts)-1]+b.Format.SpaceBefore, boxX+width+b.Format.Padding.Right, l.y-b.Format.SpaceAfter), b.Format.Background)
-				l.ops = append(l.ops, content...)
-			}
+		l.y += style.Padding.Bottom
+		box.Max.Y = l.y
+		if fill, ok := style.background(box); ok {
+			l.ops = slices.Insert(l.ops, ops, fill)
 		}
+		l.y += style.SpaceAfter
 		l.closeSections(segments, ops)
 		// Border segments meet at block boundaries, including paragraph gaps.
 		// Only the final segment stops at the content's bottom. Appending per
@@ -675,67 +647,4 @@ func (l *Layout) block() {
 		l.bounds = append(l.bounds, drawn)
 		l.commitSections(segments)
 	}
-}
-
-func (l *Layout) table(b *Block, x, width int) {
-	if b.Table != nil {
-		l.styledTable(b, x, width)
-		return
-	}
-	if len(b.Rows) == 0 {
-		l.y += blockGap(b, 0)
-		return
-	}
-	cols := len(b.Rows[0])
-	if cols == 0 {
-		l.y += blockGap(b, 0)
-		return
-	}
-	weights := make([]int, cols)
-	sum := 0
-	for _, row := range b.Rows {
-		for i, cell := range row {
-			if i >= cols {
-				break
-			}
-			s := l.e.shape(cell, tableSize(b))
-			advance := fixed.Int26_6(0)
-			for _, r := range s.runs {
-				advance += r.Advance
-			}
-			weights[i] = max(weights[i], min(width/2, max(80, advance.Ceil()+chipRoom(s, tableSize(b))+24)))
-		}
-	}
-	for _, w := range weights {
-		sum += w
-	}
-	if sum == 0 {
-		return
-	}
-	for rowIndex, row := range b.Rows {
-		l.e.check()
-		var ops []operation
-		xx, height := x, 0
-		for i, cell := range row {
-			if i >= cols {
-				break
-			}
-			w := width * weights[i] / sum
-			if i == cols-1 {
-				w = x + width - xx
-			}
-			cellOps, h := l.text(cell, tableSize(b), xx+12, l.y+10, max(1, w-24))
-			l.tableOperationBudget(len(ops) + len(cellOps))
-			ops = append(ops, cellOps...)
-			height = max(height, h+20)
-			xx += w
-		}
-		if rowIndex == 0 {
-			l.rect(image.Rect(x, l.y, x+width, l.y+height), fillHeader)
-		}
-		l.ops = append(l.ops, ops...)
-		l.rect(image.Rect(x, l.y+height-1, x+width, l.y+height), fillBorder)
-		l.y += height
-	}
-	l.y += blockGap(b, 20)
 }

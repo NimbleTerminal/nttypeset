@@ -178,8 +178,12 @@ font invalidation, Unicode boundaries and whole-history line reconstruction.
 
 ## Styled tables
 
-`table.go` validates the opt-in `Block.Table` matrix and lays out styled cells;
-`layout.go` retains the legacy table path. `table_test.go` checks calculated
-paint coordinates, wrapped alignment, selection/link hits, invalid styles,
-cancellation and budget rollback. Table matrices and styles are immutable while
-a Layout uses them. See [docs/tables.md](docs/tables.md) for the model boundary.
+`table.go` validates the opt-in `Block.Table` matrix and lays out every table.
+`Block.tableStyle` resolves the decoration first: the `TableFormat`'s cells, or
+the default padding, header fill and row rules. `Block.style` in `sections.go`
+does the same for `Block.Format` and the defaults of each kind, so that layout
+has one path for both. Change a default there, not in `layout.go`. The one
+difference kept is how column widths round, so that no column moves.
+`table_test.go` checks calculated paint coordinates, wrapped alignment,
+selection/link hits, invalid styles, cancellation and budget rollback. Table
+matrices and styles are immutable while a Layout uses them. See [docs/tables.md](docs/tables.md) for the model boundary.

@@ -45,6 +45,61 @@ type BlockFormat struct {
 	Background                          color.RGBA
 }
 
+// blockStyle is a block's format with the defaults of its kind filled in. All
+// layout goes by it: nothing else asks whether a block has a Format.
+type blockStyle struct {
+	BlockFormat
+	fill     fillRole // a default background, in a color of the palette
+	minWidth int      // of the content and its left and right padding
+}
+
+// style resolves the block's format. A first block has nothing to keep its
+// distance from; one in a padded or bordered section can be as narrow as that
+// leaves it.
+func (b *Block) style(first, inset bool) blockStyle {
+	if f := b.Format; f != nil {
+		return blockStyle{BlockFormat: *f, minWidth: 1 + f.Padding.Left + f.Padding.Right}
+	}
+	s := blockStyle{minWidth: 32}
+	if inset {
+		s.minWidth = 1
+	}
+	switch b.Kind {
+	case KindLine:
+	case KindRule:
+		s.SpaceAfter = 18
+	case KindImage:
+		s.SpaceAfter = 20
+	case KindTable:
+		if len(b.Rows) > 0 && len(b.Rows[0]) > 0 {
+			s.SpaceAfter = 20
+		}
+	case KindCode:
+		s.Padding = Insets{16, 16, 16, 16}
+		s.fill = fillCode
+		s.SpaceAfter = 16
+	case KindHeading:
+		if !first {
+			s.SpaceBefore = 16
+		}
+		s.SpaceAfter = 16
+	default:
+		s.SpaceAfter = 16
+	}
+	return s
+}
+
+// background is the fill behind a block's box, if it has one.
+func (s *blockStyle) background(box image.Rectangle) (operation, bool) {
+	if box.Empty() {
+		return operation{}, false
+	}
+	if s.Background.A != 0 {
+		return operation{rect: box, ink: s.Background, explicitFill: true}, true
+	}
+	return operation{rect: box, fill: s.fill}, s.fill != fillNone
+}
+
 type anchorRef struct {
 	index   int
 	section bool
@@ -207,24 +262,6 @@ func (l *Layout) commitSections(segs []sectionSegment) {
 			l.active = append(l.active, seg)
 		}
 	}
-}
-func blockGap(b *Block, fallback int) int {
-	if b.Format != nil {
-		return b.Format.SpaceAfter
-	}
-	return fallback
-}
-func placeholderSize(b *Block) int {
-	if b.Size != 0 {
-		return b.Size
-	}
-	return 20
-}
-func tableSize(b *Block) int {
-	if b.Size != 0 {
-		return b.Size
-	}
-	return 25
 }
 
 // Anchor is the geometry currently laid for a source ID, in page pixels.

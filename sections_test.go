@@ -249,6 +249,49 @@ func TestZeroSectionNarrowWidth(t *testing.T) {
 	}
 }
 
+func TestNarrowTableBackgroundStaysInItsBlock(t *testing.T) {
+	red := color.RGBA{R: 255, A: 255}
+	l := mustLayout(t, testEngine(t), &Document{Blocks: []Block{
+		{Kind: KindParagraph, Spans: []Span{{Text: "before"}}},
+		{Kind: KindTable, Rows: [][][]Span{{{{Text: "a"}}}}, Format: &BlockFormat{SpaceAfter: 40, Padding: Insets{Top: 5, Bottom: 5}, Background: red}},
+	}}, 2*Margin+1, LayoutOptions{})
+	if err := l.Complete(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	top := l.starts[1]
+	want := image.Rect(Margin, top, Margin+1, top+10)
+	for _, op := range l.ops {
+		if op.explicitFill && op.rect != want {
+			t.Errorf("background at %v, want %v", op.rect, want)
+		}
+	}
+}
+
+func TestLineNumbersLineUpWithEveryKind(t *testing.T) {
+	text := []Span{{Text: "x", Style: Mono}}
+	l := mustLayout(t, testEngine(t), &Document{Lines: true, Blocks: []Block{
+		{Kind: KindLine, Spans: text}, {Kind: KindHeading, Spans: text}, {Kind: KindCode, Spans: text},
+		{Kind: KindLine, Spans: text, Format: &BlockFormat{SpaceBefore: 7, Padding: Insets{Top: 3}}},
+	}}, 400, LayoutOptions{Numbers: true})
+	if err := l.Complete(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	var numbers, lines []int
+	for _, op := range l.ops {
+		if op.run == nil {
+			continue
+		}
+		if op.gutter {
+			numbers = append(numbers, op.baseline)
+		} else {
+			lines = append(lines, op.baseline)
+		}
+	}
+	if len(lines) != 4 || !slices.Equal(numbers, lines) {
+		t.Errorf("numbers on baselines %v, their text on %v", numbers, lines)
+	}
+}
+
 // An empty paragraph is one line of one and a half times its size: 37 pixels
 // at the default 25, and 30 at a missing image's 20.
 func TestDefaultSpacingOfEveryKind(t *testing.T) {
