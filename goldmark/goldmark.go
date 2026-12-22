@@ -1,6 +1,7 @@
 package goldmark
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"strings"
@@ -123,19 +124,18 @@ func (w *walker) walk(n ast.Node, data []byte, indent int) {
 			}
 		case *ast.List:
 			index := v.Start
-			if index < 1 {
-				index = 1
-			}
 			for li := v.FirstChild(); li != nil; li = li.NextSibling() {
 				start := len(w.blocks)
 				w.walk(li, data, indent+24)
-				if start < len(w.blocks) {
-					marker := "• "
-					if v.IsOrdered() {
-						marker = fmt.Sprintf("%d. ", index)
-					}
-					w.blocks[start].Spans = append([]nttypeset.Span{{Text: marker}}, w.blocks[start].Spans...)
+				if start == len(w.blocks) { // An empty item still has its marker.
+					w.checkBlocks(start >= maxBlocks)
+					w.blocks = append(w.blocks, nttypeset.Block{Kind: nttypeset.KindParagraph, Indent: indent + 24})
 				}
+				marker := "• "
+				if v.IsOrdered() {
+					marker = fmt.Sprintf("%d. ", index)
+				}
+				w.blocks[start].Spans = append([]nttypeset.Span{{Text: marker}}, w.blocks[start].Spans...)
 				index++
 			}
 		case *ext.Table:
@@ -153,7 +153,7 @@ func (w *walker) walk(n ast.Node, data []byte, indent int) {
 			}
 			w.blocks = append(w.blocks, b)
 		case *ast.ThematicBreak:
-			w.blocks = append(w.blocks, nttypeset.Block{Kind: nttypeset.KindRule})
+			w.blocks = append(w.blocks, nttypeset.Block{Kind: nttypeset.KindRule, Indent: indent})
 		case *ast.HTMLBlock: // no raw HTML layout
 		default:
 			w.walk(c, data, indent)
@@ -187,6 +187,7 @@ func (w *walker) imageBlock(im *ast.Image, indent int) nttypeset.Block {
 
 func inline(n ast.Node, data []byte, style nttypeset.Style) []nttypeset.Span {
 	var out []nttypeset.Span
+	broken := false // After a <br>, where HTML drops the spaces that begin a line.
 	for c := n.FirstChild(); c != nil; c = c.NextSibling() {
 		switch v := c.(type) {
 		case *ast.Text:
@@ -200,7 +201,16 @@ func inline(n ast.Node, data []byte, style nttypeset.Style) []nttypeset.Span {
 			} else if v.SoftLineBreak() {
 				s += " "
 			}
+			if broken {
+				s = strings.TrimLeft(s, " \t")
+			}
+			broken = broken && s == ""
 			out = append(out, nttypeset.Span{Text: s, Style: style})
+		case *ast.RawHTML: // no raw HTML layout but line breaks
+			if isLineBreak(v, data) {
+				broken = true
+				out = append(out, nttypeset.Span{Text: "\n", Style: style})
+			}
 		case *ast.String:
 			out = append(out, nttypeset.Span{Text: string(v.Value), Style: style})
 		case *emojiast.Emoji:
@@ -237,6 +247,12 @@ func inline(n ast.Node, data []byte, style nttypeset.Style) []nttypeset.Span {
 		}
 	}
 	return out
+}
+
+// isLineBreak reports whether a tag is <br>, in any of its spellings.
+func isLineBreak(tag *ast.RawHTML, data []byte) bool {
+	name, ok := bytes.CutPrefix(bytes.ToLower(tag.Segments.Value(data)), []byte("<br"))
+	return ok && len(name) > 0 && bytes.IndexByte([]byte(" \t\n/>"), name[0]) >= 0
 }
 
 // standaloneImage returns the image when n is an image, or an image-only
