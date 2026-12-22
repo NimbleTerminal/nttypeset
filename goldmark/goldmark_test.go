@@ -6,6 +6,7 @@ import (
 	"image"
 	"image/png"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 
@@ -264,5 +265,83 @@ func TestBuildCodeSpanIsAChip(t *testing.T) {
 	}
 	if got := styles["[x] "]; got != nttypeset.Mono {
 		t.Errorf("task box style = %v, want Mono only", got)
+	}
+}
+
+func build(t *testing.T, source string) []nttypeset.Block {
+	t.Helper()
+	doc, err := goldmark.Build(context.Background(), parse(t, []byte(source)), []byte(source), goldmark.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return doc.Blocks
+}
+
+func TestBuildHTMLLineBreaks(t *testing.T) {
+	for source, want := range map[string]string{
+		"a<br>b":             "a\nb",
+		"a<br/>b<BR />c":     "a\nb\nc",
+		"a<br class=\"x\">b": "a\nb",
+		"a<br> b":            "a\nb",
+		"a<br>\nb":           "a\nb",
+		"a<br><br>b":         "a\n\nb",
+		"*a<br>b*":           "a\nb",
+		"a<b>b</b><brx>c":    "abc",
+		"`a<br>b`":           "a<br>b",
+	} {
+		blocks := build(t, source)
+		if len(blocks) != 1 {
+			t.Errorf("%q: got %d blocks", source, len(blocks))
+			continue
+		}
+		if got := spanText(blocks[0].Spans); got != want {
+			t.Errorf("%q = %q, want %q", source, got, want)
+		}
+	}
+	table := build(t, "| h |\n| - |\n| a<br>b |\n")
+	if got := spanText(table[0].Rows[1][0]); got != "a\nb" {
+		t.Errorf("table cell = %q, want a line break", got)
+	}
+}
+
+func TestBuildKeepsListNumbersAndEmptyItems(t *testing.T) {
+	for source, want := range map[string][]string{
+		"0. a\n1. b":      {"0. a", "1. b"},
+		"7. a\n8. b":      {"7. a", "8. b"},
+		"- a\n-\n- c":     {"• a", "• ", "• c"},
+		"1. a\n2.\n3. c":  {"1. a", "2. ", "3. c"},
+		"- - a\n  -\n- c": {"• • a", "• ", "• c"},
+	} {
+		var got []string
+		for _, b := range build(t, source) {
+			got = append(got, spanText(b.Spans))
+		}
+		if !slices.Equal(got, want) {
+			t.Errorf("%q = %q, want %q", source, got, want)
+		}
+	}
+	for _, b := range build(t, "- a\n-\n") {
+		if b.Indent != 24 {
+			t.Errorf("item %q is indented %d, want 24", spanText(b.Spans), b.Indent)
+		}
+	}
+}
+
+// Empty items count as blocks, so a list of them is limited like any other.
+func TestBuildLimitsEmptyItems(t *testing.T) {
+	source := strings.Repeat("-\n", 32769)
+	_, err := goldmark.Build(context.Background(), parse(t, []byte(source)), []byte(source), goldmark.Options{})
+	if !errors.Is(err, nttypeset.ErrLimit) {
+		t.Errorf("err = %v, want a limit", err)
+	}
+}
+
+func TestBuildIndentsRules(t *testing.T) {
+	for source, want := range map[string]int{"***": 0, "> a\n>\n> ***": 24, "- a\n\n  ***": 24, "> - a\n>\n>   ***": 48} {
+		blocks := build(t, source)
+		rule := blocks[len(blocks)-1]
+		if rule.Kind != nttypeset.KindRule || rule.Indent != want {
+			t.Errorf("%q: kind %d indented %d, want a rule indented %d", source, rule.Kind, rule.Indent, want)
+		}
 	}
 }
