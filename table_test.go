@@ -261,3 +261,74 @@ func TestPlainTableStopsAtTheOperationLimit(t *testing.T) {
 		t.Fatalf("laid %d blocks, and the display list grew to %d entries past a limit of 100", l.Laid(), cap(l.ops))
 	}
 }
+
+// Default cells round the sum of their runs up, and explicit ones each run.
+func TestTableColumnRounding(t *testing.T) {
+	var cell []Span
+	for i := range 12 {
+		cell = append(cell, Span{Text: "word ", Style: Style(i % 2)}) // Alternate faces, for a run each.
+	}
+	e := testEngine(t)
+	var sum fixed.Int26_6
+	each := 0
+	for _, run := range e.shape(cell, 25).runs {
+		sum += run.Advance
+		each += run.Advance.Ceil()
+	}
+	if sum.Ceil() == each {
+		t.Fatal("the runs round to the same width either way")
+	}
+	const width = 2000
+	padding := CellFormat{Padding: Insets{Top: 10, Right: 12, Bottom: 10, Left: 12}}
+	for _, tc := range []struct {
+		name   string
+		table  *TableFormat
+		weight int
+	}{
+		{"default", nil, sum.Ceil() + 24},
+		{"explicit", &TableFormat{Cells: [][]CellFormat{{padding, padding}}}, each + 24},
+	} {
+		doc := &Document{Blocks: []Block{{Kind: KindTable, Table: tc.table, Rows: [][][]Span{{cell, {{Text: "x"}}}}}}}
+		l := mustLayout(t, e, doc, width+2*Margin, LayoutOptions{})
+		if err := l.Complete(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		// The second column is the least there is, 80 pixels.
+		want, got := Margin+width*tc.weight/(tc.weight+80)+12, 0
+		for _, op := range l.ops {
+			if op.run != nil && string(op.text) == "x" {
+				got = op.rect.Min.X
+			}
+		}
+		if got != want {
+			t.Errorf("%s: second column's text at %d, want %d", tc.name, got, want)
+		}
+	}
+}
+
+func TestDefaultTableTakesUnevenRows(t *testing.T) {
+	one := func(s string) []Span { return []Span{{Text: s}} }
+	long := strings.Repeat("wrap ", 40)
+	l := mustLayout(t, testEngine(t), &Document{Blocks: []Block{{Kind: KindTable, Rows: [][][]Span{
+		{one("a"), one("b"), one("c")}, {one(long)}, {}, {one("d"), one("e"), one("f"), one("extra")},
+	}}}}, 600+2*Margin, LayoutOptions{})
+	if err := l.Complete(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	// Weights are 300 (half the table), 80 and 80, so the first column ends here.
+	end := Margin + 600*300/460
+	rules := 0
+	for _, op := range l.ops {
+		switch {
+		case op.fill == fillBorder:
+			rules++
+		case op.run != nil && string(op.text) == long && op.rect.Max.X > end:
+			t.Errorf("a short row's cell runs to %d, past its column's end at %d", op.rect.Max.X, end)
+		case op.run != nil && string(op.text) == "extra":
+			t.Error("a cell without a column was laid")
+		}
+	}
+	if rules != 4 {
+		t.Errorf("%d row rules, want one under each of 4 rows", rules)
+	}
+}
