@@ -3,11 +3,14 @@ package nttypeset
 import (
 	"fmt"
 	"image/color"
+	"slices"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/alecthomas/chroma/v2"
 	"github.com/go-text/typesetting/di"
+	"github.com/go-text/typesetting/font"
 	"github.com/go-text/typesetting/shaping"
 	"golang.org/x/image/math/fixed"
 )
@@ -71,7 +74,7 @@ func (e *Engine) shape(spans []Span, size int) *shaped {
 			Direction: di.DirectionLTR, Face: e.faces.faces[sp.Style&7],
 			FontFeatures: noLigatures, Size: fixed.I(size),
 		}
-		for _, run := range e.segmenter.Split(in, fallbackMap{e.faces, sp.Style}) {
+		for _, run := range joinAccents(e.segmenter.Split(in, fallbackMap{e.faces, sp.Style})) {
 			s.runs = append(s.runs, e.shaper.Shape(run))
 		}
 		offset = end
@@ -92,6 +95,47 @@ func (e *Engine) shape(spans []Span, size int) *shaped {
 		e.cacheBytes += bytes
 	}
 	return s
+}
+
+// joinAccents moves the bounds of runs that part a combining mark from its
+// letter, as the shaper places a mark only over a letter of its own run. The
+// segmenter picks a font for each rune, so a letter and its mark can get two:
+// the mark joins the letter if the letter's font has it, or else the letter
+// joins the mark if the mark's font has the letter. It reuses runs.
+func joinAccents(runs []shaping.Input) []shaping.Input {
+	out := runs[:0]
+	for _, run := range runs {
+		if n := len(out); n > 0 && out[n-1].RunEnd == run.RunStart {
+			letter := &out[n-1]
+			for run.RunStart < run.RunEnd && unicode.IsMark(run.Text[run.RunStart]) && hasGlyphs(letter.Face, run.Text[run.RunStart:run.RunStart+1]) {
+				run.RunStart++
+				letter.RunEnd++
+			}
+			if run.RunStart == run.RunEnd {
+				continue
+			}
+			start := run.RunStart
+			for start > letter.RunStart && unicode.IsMark(run.Text[start]) {
+				start--
+			}
+			if hasGlyphs(run.Face, run.Text[start:run.RunStart]) {
+				run.RunStart, letter.RunEnd = start, start
+				if letter.RunStart == start {
+					out = out[:n-1]
+				}
+			}
+		}
+		out = append(out, run)
+	}
+	return out
+}
+
+// hasGlyphs reports whether face has a glyph for every rune of text.
+func hasGlyphs(face *font.Face, text []rune) bool {
+	return !slices.ContainsFunc(text, func(r rune) bool {
+		_, ok := face.NominalGlyph(r)
+		return !ok
+	})
 }
 
 // groupDigits formats n with thousands separators: 16384 becomes "16,384".

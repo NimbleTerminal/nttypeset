@@ -3,7 +3,9 @@ package nttypeset
 import (
 	"strings"
 	"testing"
+	"unicode"
 
+	"github.com/go-text/typesetting/font"
 	"golang.org/x/image/font/gofont/goregular"
 	"nimbleterminal.dev/nttypeset/internal/testfonts"
 )
@@ -313,5 +315,70 @@ func TestNoLigatures(t *testing.T) {
 		if f.Value != 0 {
 			t.Errorf("%v enabled", f.Tag)
 		}
+	}
+}
+
+// covers is a cmap with the runes of has alone. The Go fonts have no combining
+// accents, so those get the glyph of the letter o.
+type covers struct {
+	font.Cmap
+	has string
+}
+
+func (c covers) Lookup(r rune) (font.GID, bool) {
+	if !strings.ContainsRune(c.has, r) {
+		return 0, false
+	}
+	if unicode.IsMark(r) {
+		r = 'o'
+	}
+	return c.Cmap.Lookup(r)
+}
+
+// An accent can only be placed over a letter of its own run, so both must be
+// in one font when any has both.
+func TestAccentsShareTheFontOfTheirLetter(t *testing.T) {
+	const acute, overline = "\u0301", "\u0305"
+	for _, tc := range []struct {
+		name, text        string
+		primary, fallback string
+		want              string // The font of each rune: p or f.
+	}{
+		{"letter only in the fallback", "aЯ" + acute + "b", "ab" + acute, "abЯ" + acute, "pffp"},
+		{"accent only in the fallback", "ax" + overline + "b", "abx", "abx" + overline, "pffp"},
+		{"second accent only in the fallback", "ax" + acute + overline, "ax" + acute, "ax" + acute + overline, "pfff"},
+		{"accents from both fonts", "Я" + acute + overline + "a", "a" + acute, "aЯ" + acute + overline, "fffp"},
+		{"no font has both", "ax" + overline + "b", "abx", overline, "ppfp"},
+		{"all in the primary", "ax" + acute + "b", "abx" + acute, "abx" + acute, "pppp"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := testEngine(t)
+			fallback, err := loadFace(aliasSource{}, fallbackBody, "Regular")
+			if err != nil {
+				t.Fatal(err)
+			}
+			primary := e.faces.faces[0]
+			primary.Cmap = covers{primary.Cmap, tc.primary}
+			fallback.Cmap = covers{fallback.Cmap, tc.fallback}
+			e.faces.fallback[0] = fallback
+			s, err := e.shapeForTest([]Span{{Text: tc.text}}, 25)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := ""
+			for _, run := range s.runs {
+				if run.Runes.Offset != len(got) {
+					t.Fatalf("a run starts at rune %d, want %d", run.Runes.Offset, len(got))
+				}
+				name := "p"
+				if run.Face == fallback {
+					name = "f"
+				}
+				got += strings.Repeat(name, run.Runes.Count)
+			}
+			if got != tc.want {
+				t.Errorf("fonts %s, want %s", got, tc.want)
+			}
+		})
 	}
 }
