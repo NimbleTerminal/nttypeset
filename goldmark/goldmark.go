@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/alecthomas/chroma/v2"
@@ -127,9 +128,9 @@ func (w *walker) walk(n ast.Node, data []byte, indent int) {
 			for li := v.FirstChild(); li != nil; li = li.NextSibling() {
 				start := len(w.blocks)
 				w.walk(li, data, indent+24)
-				if start == len(w.blocks) { // An empty item still has its marker.
-					w.checkBlocks(start >= maxBlocks)
-					w.blocks = append(w.blocks, nttypeset.Block{Kind: nttypeset.KindParagraph, Indent: indent + 24})
+				if start == len(w.blocks) || !holdsMarker(w.blocks[start]) {
+					w.checkBlocks(len(w.blocks) >= maxBlocks)
+					w.blocks = slices.Insert(w.blocks, start, nttypeset.Block{Kind: nttypeset.KindParagraph, Indent: indent + 24})
 				}
 				marker := "• "
 				if v.IsOrdered() {
@@ -159,6 +160,18 @@ func (w *walker) walk(n ast.Node, data []byte, indent int) {
 			w.walk(c, data, indent)
 		}
 	}
+}
+
+// holdsMarker reports whether a list item's marker can begin the item's first
+// block. Images, tables and rules draw no text, and code is copied as it is.
+func holdsMarker(b nttypeset.Block) bool {
+	switch b.Kind {
+	case nttypeset.KindImage:
+		return b.Image.Still == nil // The placeholder is text.
+	case nttypeset.KindTable, nttypeset.KindCode, nttypeset.KindRule:
+		return false
+	}
+	return true
 }
 
 // imageBlock is the block for an image that stands alone in its paragraph.

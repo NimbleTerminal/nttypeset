@@ -345,3 +345,54 @@ func TestBuildIndentsRules(t *testing.T) {
 		}
 	}
 }
+
+// Images, tables and rules draw no text, and code is copied as it is, so the
+// marker of an item that begins with one goes on a line above it.
+func TestBuildShowsMarkersOfItemsWithoutText(t *testing.T) {
+	images := map[string]nttypeset.Image{"a.png": {Still: landscape(t)}}
+	type block struct {
+		kind   nttypeset.Kind
+		text   string
+		indent int
+	}
+	const paragraph, image, table, code, rule = nttypeset.KindParagraph, nttypeset.KindImage, nttypeset.KindTable, nttypeset.KindCode, nttypeset.KindRule
+	placeholder := "[image unavailable: a.png]"
+	for source, want := range map[string][]block{
+		"3. ![x](a.png)":                      {{paragraph, "3. ", 24}, {image, placeholder, 24}},
+		"- | a |\n  | - |\n  | b |":           {{paragraph, "• ", 24}, {table, "", 24}},
+		"- ```\n  x\n  ```":                   {{paragraph, "• ", 24}, {code, "x", 24}},
+		"- ***\n- b":                          {{paragraph, "• ", 24}, {rule, "", 24}, {paragraph, "• b", 24}},
+		"- - ***":                             {{paragraph, "• • ", 48}, {rule, "", 48}},
+		"- a\n\n  ![x](a.png)":                {{paragraph, "• a", 24}, {image, placeholder, 24}},
+		"- ![x](a.png)\n\n  b":                {{paragraph, "• ", 24}, {image, placeholder, 24}, {paragraph, "b", 24}},
+		"- ![x](b.png)":                       {{image, "• [image unavailable: b.png]", 24}},
+		"- # h":                               {{nttypeset.KindHeading, "• h", 24}},
+		"> 1. ![x](a.png)":                    {{paragraph, "1. ", 48}, {image, placeholder, 48}},
+		"- > ```\n  > x\n  > ```\n  >\n  > y": {{paragraph, "• ", 24}, {code, "x", 48}, {nttypeset.KindQuote, "y", 48}},
+	} {
+		doc, err := goldmark.Build(context.Background(), parse(t, []byte(source)), []byte(source), goldmark.Options{Images: images})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got []block
+		for _, b := range doc.Blocks {
+			if b.Kind == nttypeset.KindQuote && spanText(b.Spans) == "1. " {
+				b.Kind = paragraph // In a quote, a paragraph is a quote line.
+			}
+			got = append(got, block{b.Kind, spanText(b.Spans), b.Indent})
+		}
+		if !slices.Equal(got, want) {
+			t.Errorf("%q =\n %v, want\n %v", source, got, want)
+		}
+	}
+}
+
+// A marker line is part of the quote its item is in, and not of one inside it.
+func TestBuildMarkerLinesKeepTheirQuotes(t *testing.T) {
+	if b := build(t, "> - ***")[0]; len(b.Quotes) != 1 || b.Quotes[0] != (nttypeset.Quote{Indent: 24}) {
+		t.Errorf("quotes = %+v, want the one around the list", b.Quotes)
+	}
+	if b := build(t, "- > ***")[0]; len(b.Quotes) != 0 {
+		t.Errorf("quotes = %+v, want none", b.Quotes)
+	}
+}
