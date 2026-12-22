@@ -6,6 +6,7 @@ import (
 	"image"
 	"image/color"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -245,5 +246,78 @@ func TestZeroSectionNarrowWidth(t *testing.T) {
 	b := mustRaster(t, decorated, View{Width: 90, Height: 250, Scale: 1}, LightPalette())
 	if !reflect.DeepEqual(a.Pix, b.Pix) || plain.Extent() != decorated.Extent() {
 		t.Fatal("zero section altered narrow layout")
+	}
+}
+
+// An empty paragraph is one line of one and a half times its size: 37 pixels
+// at the default 25, and 30 at a missing image's 20.
+func TestDefaultSpacingOfEveryKind(t *testing.T) {
+	picture := &Image{Still: image.NewRGBA(image.Rect(0, 0, 10, 10))}
+	row := [][][]Span{{nil, nil}}
+	kinds := []struct {
+		name                  string
+		block                 Block
+		byDefault, withFormat int
+	}{
+		{"first heading", Block{Kind: KindHeading}, 37 + 16, 37},
+		{"heading", Block{Kind: KindHeading}, 16 + 37 + 16, 37},
+		{"paragraph", Block{Kind: KindParagraph}, 37 + 16, 37},
+		{"quote", Block{Kind: KindQuote}, 37 + 16, 37},
+		{"code", Block{Kind: KindCode}, 16 + 37 + 16 + 16, 37},
+		{"line", Block{Kind: KindLine}, 37, 37},
+		{"rule", Block{Kind: KindRule}, 20, 2},
+		{"image", Block{Kind: KindImage, Image: picture}, 10 + 20, 10},
+		{"missing image", Block{Kind: KindImage}, 30 + 20, 30},
+		{"table", Block{Kind: KindTable, Rows: row}, 10 + 37 + 10 + 20, 10 + 37 + 10},
+		{"table without rows", Block{Kind: KindTable}, 0, 0},
+		{"table without columns", Block{Kind: KindTable, Rows: [][][]Span{{}}}, 0, 0},
+	}
+	for _, format := range []*BlockFormat{nil, {}, {SpaceBefore: 3, SpaceAfter: 5, Padding: Insets{Top: 7, Bottom: 11}}} {
+		doc := &Document{}
+		for _, k := range kinds {
+			k.block.Format = format
+			doc.Blocks = append(doc.Blocks, k.block)
+		}
+		l := mustLayout(t, testEngine(t), doc, 400, LayoutOptions{})
+		if err := l.Complete(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		ends := append(slices.Clone(l.starts[1:]), l.y)
+		for i, k := range kinds {
+			want := k.byDefault
+			if format != nil {
+				want = k.withFormat + format.SpaceBefore + format.SpaceAfter + format.Padding.Top + format.Padding.Bottom
+			}
+			if got := ends[i] - l.starts[i]; got != want {
+				t.Errorf("%s with format %+v takes %d pixels, want %d", k.name, format, got, want)
+			}
+		}
+	}
+}
+
+func TestDefaultCodeInsetAndNarrowestBox(t *testing.T) {
+	code := Block{Kind: KindCode, Spans: []Span{{Text: "x", Style: Mono}}}
+	for _, tc := range []struct {
+		name          string
+		width, box, x int
+		sections      []Section
+	}{
+		{"page", 400, 300, Margin + 16, nil},
+		{"narrow page", 2*Margin + 5, 32, Margin + 16, nil},
+		{"narrow page in a padded section", 2*Margin + 5, 1, Margin + 4 + 16, []Section{{End: 1, Padding: Insets{Left: 4, Right: 4}}}},
+	} {
+		l := mustLayout(t, testEngine(t), &Document{Blocks: []Block{code}, Sections: tc.sections}, tc.width, LayoutOptions{})
+		if err := l.Complete(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		if len(l.ops) != 2 || l.ops[0].fill != fillCode || l.ops[1].run == nil {
+			t.Fatalf("%s: want a fill and then its text, got %+v", tc.name, l.ops)
+		}
+		if got := l.ops[0].rect.Dx(); got != tc.box {
+			t.Errorf("%s: box %d wide, want %d", tc.name, got, tc.box)
+		}
+		if got := l.ops[1].rect.Min.X; got != tc.x {
+			t.Errorf("%s: text at %d, want %d", tc.name, got, tc.x)
+		}
 	}
 }
