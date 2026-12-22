@@ -247,3 +247,53 @@ func TestWindowOnAHugeGlyph(t *testing.T) {
 		}
 	}
 }
+
+// offsetRun is a run of one letter for each offset, in pixels: how a shaper
+// places accents over their letters.
+func offsetRun(t *testing.T, size int, offsets ...image.Point) *shaping.Output {
+	t.Helper()
+	run := goRun(t, strings.Repeat("g", len(offsets)), size)
+	for i, at := range offsets {
+		run.Glyphs[i].XOffset, run.Glyphs[i].YOffset = fixed.I(at.X), fixed.I(at.Y)
+	}
+	return run
+}
+
+// A glyph's offset moves its ink by just that: right by X and up by Y.
+func TestDrawMovesAGlyphByItsOffset(t *testing.T) {
+	const size, scale = 40, 2
+	picture := func(offset image.Point, x, baseline int) *image.RGBA {
+		dst := image.NewRGBA(image.Rect(0, 0, 200, 200))
+		New(0).Draw(dst, offsetRun(t, size, offset), size, scale, x, baseline, size, color.RGBA{A: 255})
+		return dst
+	}
+	for _, offset := range []image.Point{{X: -12}, {X: 9}, {Y: 11}, {Y: -7}, {X: -12, Y: 11}} {
+		got := picture(offset, 60, 100)
+		want := picture(image.Point{}, 60+scale*offset.X, 100-scale*offset.Y)
+		if !bytes.Equal(got.Pix, want.Pix) {
+			t.Errorf("a glyph offset by %v is not where the offset puts it", offset)
+		}
+	}
+}
+
+// The same accent sits differently over different letters, so a cached mask
+// must not keep the offset of the glyph it was made for.
+func TestCachedGlyphsKeepTheirOwnOffsets(t *testing.T) {
+	const size = 40
+	picture := func(r *Rasterizer, run *shaping.Output) *image.RGBA {
+		dst := image.NewRGBA(image.Rect(0, 0, 200, 200))
+		r.Draw(dst, run, size, 1, 60, 100, size, color.RGBA{A: 255})
+		return dst
+	}
+	run := offsetRun(t, size, image.Pt(-12, 11))
+	r := New(0)
+	picture(r, run)
+	run.Glyphs[0].XOffset, run.Glyphs[0].YOffset = fixed.I(5), fixed.I(-3)
+	got, want := picture(r, run), picture(New(0), run)
+	if s := r.Stats(); s.Hits != 1 || s.Misses != 1 {
+		t.Fatalf("stats %+v, want the second glyph from the cache", s)
+	}
+	if !bytes.Equal(got.Pix, want.Pix) {
+		t.Error("a cached glyph is drawn with another glyph's offset")
+	}
+}

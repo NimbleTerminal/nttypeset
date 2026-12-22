@@ -205,17 +205,20 @@ type glyphTile struct {
 	wide        bool
 }
 
+// newGlyphTile places the glyph of key. It leaves out g's offset, which is part
+// of where Draw puts the glyph: the mask is shared by every use of the glyph.
 func newGlyphTile(key glyphKey, g shaping.Glyph, height int) glyphTile {
 	outline, _ := key.face.GlyphData(key.gid).(font.GlyphOutline)
 	pad := max(1, int(math.Ceil(float64(key.size)*float64(key.scale))))
 	advance := int(math.Ceil(float64(g.Advance) / 64 * float64(key.scale)))
 	full := image.Rect(0, 0, max(1, advance)+2*pad, max(1, height)+2*pad)
-	xOffset := fixed.Int26_6(math.Round(float64(g.XOffset) + float64(key.fx)/glyphQuanta/float64(key.scale)*64))
-	yOffset := fixed.Int26_6(math.Round(float64(g.YOffset) - float64(key.fy)/glyphQuanta/float64(key.scale)*64))
+	phase := func(quarters uint8) float32 {
+		return fixed266ToFloat(fixed.Int26_6(math.Round(float64(quarters)/glyphQuanta/float64(key.scale)*64))) * key.scale
+	}
 	t := glyphTile{
 		outline: outline,
-		x:       float32(pad) + fixed266ToFloat(xOffset)*key.scale,
-		y:       float32(pad) - fixed266ToFloat(yOffset)*key.scale,
+		x:       float32(pad) + phase(key.fx),
+		y:       float32(pad) + phase(key.fy),
 		origin:  image.Pt(pad, pad),
 		wide:    isWide(full),
 	}
