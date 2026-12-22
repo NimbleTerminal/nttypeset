@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"image"
 	"image/color"
+	"math"
 	"reflect"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -26,7 +28,7 @@ type operation struct {
 	rect           image.Rectangle
 	run            *shaping.Output
 	style          Style
-	size, baseline int
+	size, baseline int // A code chip has its line's baseline too, to move with it.
 	ink            color.RGBA
 	role           Role
 	asset          image.Image
@@ -331,11 +333,17 @@ func (l *Layout) text(spans []Span, size, x, y, width int) ([]operation, int) {
 		runsForWrap[i].Glyphs = append([]shaping.Glyph(nil), runsForWrap[i].Glyphs...)
 	}
 	wrapper.Prepare(shaping.WrapConfig{Direction: di.DirectionLTR}, s.text, shaping.NewSliceIterator(runsForWrap))
+	advances := chipAdvances(s)
 	var ops []operation
-	start := y
+	start, from := y, 0
 	for {
 		l.e.check()
-		line, done := wrapper.WrapNextLine(max(1, width))
+		limit := fixed.I(max(1, min(width, maxLineWidth)))
+		if advances != nil {
+			limit = chipLimit(s, advances, from, size, limit)
+		}
+		line, done := wrapper.WrapNextLineF(limit)
+		from = line.NextLine
 		runs := append(shaping.Line(nil), line.Line...)
 		sort.SliceStable(runs, func(i, j int) bool { return runs[i].VisualIndex < runs[j].VisualIndex })
 		ascent, descent := 0, 0
@@ -391,6 +399,58 @@ func (l *Layout) text(spans []Span, size, x, y, width int) ([]operation, int) {
 // at text size size: on each side, and the radius of its corners.
 func chipPad(size int) int { return max(2, size/6) }
 
+// maxLineWidth is the widest line go-text wraps to, the largest 26.6 integer.
+const maxLineWidth = math.MaxInt32 >> 6
+
+// chipStarts reports whether a code chip starts at rune i of a line whose
+// first rune is from: a chip broken over lines is padded on each.
+func (s *shaped) chipStarts(i, from int) bool {
+	return s.styles[i]&Code != 0 && (i == from || s.styles[i-1]&Code == 0)
+}
+
+// chipRoom is the padding of all the chips of a paragraph set on one line.
+func chipRoom(s *shaped, size int) int {
+	room := 0
+	for i := range s.styles {
+		if s.chipStarts(i, 0) {
+			room += 2 * chipPad(size)
+		}
+	}
+	return room
+}
+
+// chipAdvances is the advance of each rune of a paragraph with code chips, a
+// cluster's at its first rune; nil for a paragraph without any.
+func chipAdvances(s *shaped) []fixed.Int26_6 {
+	if !slices.ContainsFunc(s.styles, func(style Style) bool { return style&Code != 0 }) {
+		return nil
+	}
+	advances := make([]fixed.Int26_6, len(s.text))
+	for _, run := range s.runs {
+		for _, g := range run.Glyphs {
+			advances[g.TextIndex()] += g.Advance
+		}
+	}
+	return advances
+}
+
+// chipLimit is the width to wrap the line that begins at rune from to, so that
+// it fits in width with its chips padded. The wrapper sees only the text's
+// advances, so the limit is the advance of the text that fits.
+func chipLimit(s *shaped, advances []fixed.Int26_6, from, size int, width fixed.Int26_6) fixed.Int26_6 {
+	room, text := width, fixed.Int26_6(0)
+	for i := from; i < len(advances); i++ {
+		if s.chipStarts(i, from) {
+			room -= fixed.I(2 * chipPad(size))
+		}
+		if text+advances[i] > room {
+			return max(1, text)
+		}
+		text += advances[i]
+	}
+	return width
+}
+
 // chipLine puts a code chip behind each stretch of Code runs among the line's
 // operations ops[line:], ahead of the line's text so the text draws over it.
 // A chip covers the runs' ink, from their ascent to their descent, padded a
@@ -413,7 +473,7 @@ func chipLine(ops []operation, line, size int) []operation {
 		baseline := ops[i-1].baseline
 		top := max(r.Min.Y, baseline-ascent-pad/2)
 		bottom := min(r.Max.Y, baseline+descent+pad/2)
-		fills = append(fills, operation{rect: image.Rect(r.Min.X-pad, top, r.Max.X+pad, bottom), fill: fillCode, round: pad})
+		fills = append(fills, operation{rect: image.Rect(r.Min.X-pad, top, r.Max.X+pad, bottom), fill: fillCode, round: pad, baseline: baseline})
 	}
 	if len(fills) == 0 {
 		return ops
@@ -467,14 +527,14 @@ func (l *Layout) displayListLimit() {
 // document ends. It panics to give up; the exported methods' guard recovers.
 func (l *Layout) ensure(bottom int) {
 	start := time.Now()
-	defer func() { l.spent += time.Since(start) }()
+	l.e.stopAt = start.Add(l.e.limits.Deadline - l.spent)
+	defer func() {
+		l.e.stopAt = time.Time{}
+		l.spent += time.Since(start)
+	}()
 
 	for l.next < len(l.doc.Blocks) && l.y < bottom {
 		l.e.check()
-		if l.spent+time.Since(start) > l.e.limits.Deadline {
-			d := l.e.limits.Deadline
-			panic(&LimitError{What: "typeset layout exceeds " + strconv.FormatFloat(d.Seconds(), 'f', -1, 64) + " seconds", Limit: int64(d)})
-		}
 		if len(l.ops) > l.e.limits.Operations || l.y > l.e.limits.Height {
 			l.displayListLimit()
 		}
@@ -641,7 +701,7 @@ func (l *Layout) table(b *Block, x, width int) {
 			for _, r := range s.runs {
 				advance += r.Advance
 			}
-			weights[i] = max(weights[i], min(width/2, max(80, advance.Ceil()+24)))
+			weights[i] = max(weights[i], min(width/2, max(80, advance.Ceil()+chipRoom(s, tableSize(b))+24)))
 		}
 	}
 	for _, w := range weights {
@@ -663,6 +723,7 @@ func (l *Layout) table(b *Block, x, width int) {
 				w = x + width - xx
 			}
 			cellOps, h := l.text(cell, tableSize(b), xx+12, l.y+10, max(1, w-24))
+			l.tableOperationBudget(len(ops) + len(cellOps))
 			ops = append(ops, cellOps...)
 			height = max(height, h+20)
 			xx += w

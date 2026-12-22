@@ -7,6 +7,8 @@ import (
 	"image/color"
 	"strings"
 	"testing"
+
+	"golang.org/x/image/math/fixed"
 )
 
 func TestStyledTablePaint(t *testing.T) {
@@ -182,5 +184,80 @@ func TestStyledTableWideLayout(t *testing.T) {
 	content := width - 2*Margin
 	if l.ops[0].rect.Dx() != content/2 || l.ops[1].rect.Max.X != width-Margin || l.ops[0].rect.Max.X != l.ops[1].rect.Min.X {
 		t.Fatal("overflow or gap in wide table", l.ops[0].rect, l.ops[1].rect)
+	}
+}
+
+// A column as wide as its content needs holds a code chip on one line: the
+// column's share counts the chip's padding.
+func TestTableColumnsMakeRoomForCodeChips(t *testing.T) {
+	e := testEngine(t)
+	chip, plain := []Span{{Text: "configuration", Style: Mono | Code}}, []Span{{Text: "acknowledgements"}}
+	natural := func(spans []Span) int {
+		var advance fixed.Int26_6
+		for _, r := range e.shape(spans, 25).runs {
+			advance += r.Advance
+		}
+		return advance.Ceil() + 24
+	}
+	// Three columns, so that none is held to half the table.
+	width := 2*Margin + natural(chip) + 2*chipPad(25) + 2*natural(plain)
+	pad := CellFormat{Padding: Insets{Left: 12, Right: 12}}
+	for name, format := range map[string]*TableFormat{"plain": nil, "styled": {Cells: [][]CellFormat{{pad, pad, pad}}}} {
+		doc := &Document{Blocks: []Block{{Kind: KindTable, Rows: [][][]Span{{chip, plain, plain}}, Table: format}}}
+		l := mustLayout(t, e, doc, width, LayoutOptions{})
+		if err := l.Complete(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		if got := chips(l); len(got) != 1 {
+			t.Errorf("%s table: chips %v, want the code span on one line", name, got)
+		}
+	}
+}
+
+// Alignment moves a line as a whole: its chips stay behind their code.
+func TestAlignedCellKeepsChipsBehindTheirText(t *testing.T) {
+	cell := []Span{{Text: "a "}, {Text: "code", Style: Mono | Code}, {Text: " tail "}, {Text: "end", Style: Mono | Code}}
+	for _, align := range []string{"left", "center", "right"} {
+		doc := &Document{Blocks: []Block{{Kind: KindTable, Rows: [][][]Span{{cell}}, Table: &TableFormat{Cells: [][]CellFormat{{{TextAlign: align}}}}}}}
+		l := mustLayout(t, testEngine(t), doc, 800, LayoutOptions{})
+		if err := l.Complete(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		var code []image.Rectangle
+		for _, op := range l.ops {
+			if op.run != nil && op.style&Code != 0 {
+				code = append(code, op.rect)
+			}
+		}
+		got := chips(l)
+		if len(got) != 2 || len(code) != 2 {
+			t.Fatalf("%s: %d chips for %d code runs, want 2 and 2", align, len(got), len(code))
+		}
+		for i := range got {
+			if got[i].Min.X != code[i].Min.X-chipPad(25) || got[i].Max.X != code[i].Max.X+chipPad(25) {
+				t.Errorf("%s: chip %v is not around its code %v", align, got[i], code[i])
+			}
+			if got[i].Max.X > 800-Margin {
+				t.Errorf("%s: chip %v passes the cell's edge at %d", align, got[i], 800-Margin)
+			}
+		}
+	}
+}
+
+func TestPlainTableStopsAtTheOperationLimit(t *testing.T) {
+	e, err := NewEngine(WithFonts(aliasSource{}), WithLimits(Limits{Operations: 100}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc := &Document{Blocks: []Block{{Kind: KindTable, Rows: make([][][]Span, 50000)}}}
+	for i := range doc.Blocks[0].Rows {
+		doc.Blocks[0].Rows[i] = [][]Span{{}}
+	}
+	l := mustLayout(t, e, doc, 800, LayoutOptions{})
+	if err := l.Complete(context.Background()); !errors.Is(err, ErrLimit) {
+		t.Fatalf("err = %v", err)
+	}
+	if l.Laid() != 0 || cap(l.ops) > 1000 {
+		t.Fatalf("laid %d blocks, and the display list grew to %d entries past a limit of 100", l.Laid(), cap(l.ops))
 	}
 }
