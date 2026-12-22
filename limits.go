@@ -18,6 +18,7 @@ type Limits struct {
 	Deadline   time.Duration // 15 s of layout time per layout, cumulative; checked line by line
 	ShapeCache int           // 32 MiB
 	GlyphCache int           // 32 MiB
+	ImageCache int           // 32 MiB of scaled images
 	Em         int           // raster pixels per em; default 4096
 }
 
@@ -33,6 +34,7 @@ var defaultLimits = Limits{
 	Deadline:   15 * time.Second,
 	ShapeCache: 32 << 20,
 	GlyphCache: 32 << 20,
+	ImageCache: 32 << 20,
 	Em:         4096,
 }
 
@@ -55,6 +57,7 @@ func (l Limits) withDefaults() Limits {
 	l.Pixels = lower(l.Pixels, d.Pixels)
 	l.ShapeCache = lower(l.ShapeCache, d.ShapeCache)
 	l.GlyphCache = lower(l.GlyphCache, d.GlyphCache)
+	l.ImageCache = lower(l.ImageCache, d.ImageCache)
 	l.Em = lower(l.Em, d.Em)
 	if l.Deadline <= 0 {
 		l.Deadline = d.Deadline

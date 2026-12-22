@@ -71,6 +71,7 @@ type Layout struct {
 	glyphs         int
 	spent          time.Duration
 	e              *Engine
+	id             uint64 // Tells the engine's layouts apart in its cache of images.
 	doc            *Document
 	width, y, next int
 	ops            []operation
@@ -133,7 +134,8 @@ func (e *Engine) Layout(doc *Document, width int, opts LayoutOptions) (*Layout, 
 	if opts.LineOffset < 0 || opts.LineCount < 0 || opts.LineOffset > (128<<20)-len(doc.Blocks) || opts.LineCount > 128<<20 {
 		return nil, &LimitError{What: "typeset line numbering exceeds 128 million lines", Limit: 128 << 20}
 	}
-	l := &Layout{e: e, doc: doc, width: width, y: Margin, numbers: opts.Numbers, chop: opts.Chop, fontGeneration: e.fontGeneration, lineOffset: opts.LineOffset, lineCount: max(opts.LineCount, opts.LineOffset+len(doc.Blocks))}
+	e.layouts++
+	l := &Layout{e: e, id: e.layouts, doc: doc, width: width, y: Margin, numbers: opts.Numbers, chop: opts.Chop, fontGeneration: e.fontGeneration, lineOffset: opts.LineOffset, lineCount: max(opts.LineCount, opts.LineOffset+len(doc.Blocks))}
 	if err := l.initTables(); err != nil {
 		return nil, err
 	}

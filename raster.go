@@ -119,7 +119,11 @@ func (l *Layout) rasterTo(v View, w, h int, opts RasterOptions) *image.RGBA {
 			if opts.OmitAnimated && op.animated {
 				continue
 			}
-			xdraw.CatmullRom.Scale(out, r, op.asset, op.asset.Bounds(), draw.Over, nil)
+			if scaled := l.e.scale(scaledKey{l.id, i, r.Size()}, op.asset); scaled != nil {
+				draw.Draw(out, r, scaled, image.Point{}, draw.Over)
+			} else {
+				xdraw.CatmullRom.Scale(out, r, op.asset, op.asset.Bounds(), draw.Over, nil)
+			}
 		case op.run != nil:
 			ink := p.runInk(op)
 			for _, m := range opts.Marks {
@@ -141,6 +145,45 @@ func (l *Layout) rasterTo(v View, w, h int, opts RasterOptions) *image.RGBA {
 		}
 	}
 	return out
+}
+
+// scaledKey is an image of a layout, by its place in the display list, at a
+// size in raster pixels. An image's size can vary by a pixel as a view moves.
+type scaledKey struct {
+	layout uint64
+	op     int
+	size   image.Point
+}
+
+// scaledCost is what a cached image takes: its pixels, and its share of the map.
+func scaledCost(m *image.RGBA) int {
+	if m == nil {
+		return 128
+	}
+	return 128 + len(m.Pix)
+}
+
+// scale returns asset at the size of k from the cache, or nil when the caller
+// should scale the part in view itself: the first time at a size, as a picture
+// made once or a zoom under way has no use for the rest, and for an image over
+// Limits.ImageCache. An insertion over that limit empties the cache first.
+func (e *Engine) scale(k scaledKey, asset image.Image) *image.RGBA {
+	m, seen := e.scaled[k]
+	if m != nil || 4*int64(k.size.X)*int64(k.size.Y) > int64(e.limits.ImageCache-scaledCost(nil)) {
+		return m
+	}
+	if seen {
+		m = image.NewRGBA(image.Rectangle{Max: k.size})
+		xdraw.CatmullRom.Scale(m, m.Rect, asset, asset.Bounds(), draw.Src, nil)
+		e.scaledBytes -= scaledCost(nil)
+	}
+	if e.scaledBytes+scaledCost(m) > e.limits.ImageCache {
+		clear(e.scaled)
+		e.scaledBytes = 0
+	}
+	e.scaled[k] = m
+	e.scaledBytes += scaledCost(m)
+	return m
 }
 
 // Links returns the link hit areas in the view: every text run and image with

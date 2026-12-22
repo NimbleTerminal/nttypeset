@@ -130,8 +130,8 @@ and external-resource policy and honor its context. For example,
 a nesting limit. Bound nesting before parsing and walking hostile Markdown.
 
 The engine caps blocks, runs, paragraph runes, glyphs, display-list entries,
-layout height, raster pixels, text size and cumulative layout time. Shape and
-glyph-mask caches each have a 32 MiB ceiling. `WithLimits` and worker `Limits`
+layout height, raster pixels, text size and cumulative layout time. Shape,
+glyph-mask and scaled-image caches each have a 32 MiB ceiling. `WithLimits` and worker `Limits`
 can lower these ceilings, never raise them. See [limits.go](limits.go) for the
 exact values. `Lines` also caps line count; highlighting caps token count and
 falls back to plain spans on lexer errors or observed cancellation.

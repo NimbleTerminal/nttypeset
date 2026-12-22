@@ -104,7 +104,7 @@ Root package `nttypeset`:
 | `highlight.go` | `Highlight`: chroma tokens as styled spans. |
 | `view.go` | `View`: the region of the page and the raster it maps to; `Project` and `Unproject`. |
 | `palette.go` | `Palette` (its `Mark` tint, else Selection blended with Background), `LightPalette`, `DarkPalette`. |
-| `raster.go` | `Layout.Raster`, `Links`, `Images`, `RasterOptions` with its `Marks` (`Mark`, `Link.Mark`); draws the display list. |
+| `raster.go` | `Layout.Raster`, `Links`, `Images`, `RasterOptions` with its `Marks` (`Mark`, `Link.Mark`); draws the display list; the bounded cache of scaled images. |
 | `select.go` | `Place`, `Selection`, `Selected`, `Layout.Select`: logical selection and carets; `Hit` and `Layout.TextAt`, the text under a point. |
 | `worker.go` | ntmediabox request validation, confined helper lifecycle, worker builders and validated raster/metadata responses. |
 | `preview.go` | `Preview`: the font chooser picture. |
@@ -147,8 +147,8 @@ Breaking these breaks consumers, even if tests still pass.
   `Block.Size` over 1,024, or negative, is a `*LimitError` (a constant, not a
   `Limits` field). `LimitError.Limit` is an `int64` so the deadline fits in
   nanoseconds on 32-bit targets.
-- **Caches are bounded.** The shaped-run cache and the glyph-mask cache are each
-  capped at 32 MiB.
+- **Caches are bounded.** The shaped-run cache, the glyph-mask cache and the
+  cache of scaled images are each capped at 32 MiB.
 - **Generated site assets are never committed.** `web/demos`, `web/booba`,
   `web/ntwebterm`, `web/ghostty-web` and the copied files are build output.
 - **The display list is private.** It is not exported API.
