@@ -76,11 +76,12 @@ func (e *Engine) shape(spans []Span, size int) *shaped {
 		}
 		offset = end
 	}
-	// The cache is bounded by an estimate of its size. Eviction is simple: when
+	// The cache is bounded by an estimate of its size: each entry, run, rune and
+	// glyph with its share of the slices and the map. Eviction is simple: when
 	// the next entry would not fit, drop everything.
-	bytes := len(s.text)*28 + len(k)
+	bytes := 256 + len(s.text)*28 + len(k)
 	for _, r := range s.runs {
-		bytes += len(r.Glyphs) * 128
+		bytes += 128 + len(r.Glyphs)*128
 	}
 	if e.cacheBytes+bytes > e.limits.ShapeCache {
 		e.cache = map[string]*shaped{}

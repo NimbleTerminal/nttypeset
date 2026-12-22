@@ -15,7 +15,7 @@ type Limits struct {
 	Operations int           // 32,768 display-list entries
 	Height     int           // 11,250,000 layout pixels (1125 × 10,000 pages)
 	Pixels     int           // 32 Mi raster pixels
-	Deadline   time.Duration // 15 s of layout time per layout, cumulative
+	Deadline   time.Duration // 15 s of layout time per layout, cumulative; checked line by line
 	ShapeCache int           // 32 MiB
 	GlyphCache int           // 32 MiB
 	Em         int           // raster pixels per em; default 4096

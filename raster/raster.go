@@ -28,6 +28,17 @@ import (
 
 const glyphQuanta = 4
 
+// glyphOverhead is what a cache entry takes besides its mask's pixels: the
+// key, the mask's headers and its share of the map, about 170 bytes.
+const glyphOverhead = 192
+
+// smallTile is a tile, in pixels, rendered whole however small the picture is.
+const smallTile = 256 * 256
+
+// vectorFloat is the raster side above which x/image/vector computes in
+// floating point; below it, fixed point overflows on large outlines.
+const vectorFloat = 512
+
 type glyphKey struct {
 	face  *font.Face
 	gid   font.GID
@@ -42,7 +53,9 @@ type glyphMask struct {
 	offset image.Point
 }
 
-// Stats describes the bounded cache owned by a Rasterizer.
+// Stats describes the bounded cache owned by a Rasterizer. Bytes counts the
+// masks and the cache's own bookkeeping, and is never over Budget once an
+// insertion has applied it.
 type Stats struct {
 	Entries, Bytes, Budget int
 	Hits, Misses           int
@@ -84,7 +97,9 @@ func (r *Rasterizer) Clear() {
 }
 
 // Draw paints one shaped run. Outline glyphs use cached quarter-pixel masks;
-// bitmap or SVG glyph data falls back to direct shaped-run rendering.
+// bitmap or SVG glyph data falls back to direct shaped-run rendering. A glyph
+// larger than the picture or the budget is drawn only where the picture is,
+// and not cached.
 func (r *Rasterizer) Draw(dst *image.RGBA, run *shaping.Output, size int, scale float64, x, baseline, height int, ink color.RGBA) {
 	for _, g := range run.Glyphs {
 		if _, ok := run.Face.GlyphData(g.GlyphID).(font.GlyphOutline); !ok {
@@ -95,13 +110,27 @@ func (r *Rasterizer) Draw(dst *image.RGBA, run *shaping.Output, size int, scale 
 	pixScale := float32(scale)
 	src := image.NewUniform(ink)
 	pos := float32(x)
+	largest := largestTile(dst)
 	for _, g := range run.Glyphs {
 		gx := pos + float32(g.XOffset)/64*pixScale
 		gy := float32(baseline) - float32(g.YOffset)/64*pixScale
 		pos += float32(g.Advance) / 64 * pixScale
 		ix, fx := quantize(gx)
 		iy, fy := quantize(gy)
-		m := r.glyph(glyphKey{run.Face, g.GlyphID, size, pixScale, fx, fy}, g, run.Face, height)
+		key := glyphKey{run.Face, g.GlyphID, size, pixScale, fx, fy}
+		m, ok := r.glyphs[key]
+		if ok {
+			r.hits++
+		} else {
+			r.misses++
+			t := newGlyphTile(key, g, height)
+			if n := area(t.ink); n > largest || n+glyphOverhead > int64(r.budget) {
+				m = t.mask(dst.Rect.Sub(image.Pt(ix, iy).Sub(t.origin)))
+			} else {
+				m = t.mask(t.ink)
+				r.add(key, m)
+			}
+		}
 		if m == nil {
 			continue
 		}
@@ -111,7 +140,10 @@ func (r *Rasterizer) Draw(dst *image.RGBA, run *shaping.Output, size int, scale 
 	}
 }
 
-// DrawDirect paints a run directly without consulting the mask cache.
+// DrawDirect paints a run directly without consulting the mask cache. A run
+// larger than the picture is rendered only where the picture is, which can
+// round the edges of its glyphs differently: by a few levels of 255, or tens
+// at thousands of pixels per em.
 //
 // Outline, bitmap, and SVG glyph rendering in DrawDirect and drawShapedRunAt
 // is adapted from github.com/go-text/render v0.2.1 (Copyright 2021 The go-text
@@ -122,9 +154,18 @@ func (r *Rasterizer) DrawDirect(dst *image.RGBA, run *shaping.Output, size int, 
 	for _, g := range run.Glyphs {
 		width += int(math.Ceil(float64(g.Advance) / 64 * scale))
 	}
-	tile := image.NewRGBA(image.Rect(0, 0, max(1, width)+2*pad, max(1, height)+2*pad))
-	drawShapedRunAt(tile, *run, float32(size), float32(scale), ink, pad, pad)
-	draw.Draw(dst, tile.Bounds().Add(image.Pt(x-pad, baseline-pad)), tile, image.Point{}, draw.Over)
+	full := image.Rect(0, 0, max(1, width)+2*pad, max(1, height)+2*pad)
+	at := image.Pt(x-pad, baseline-pad)
+	visible := full.Intersect(dst.Rect.Sub(at))
+	if visible.Empty() {
+		return
+	}
+	if area(full) <= largestTile(dst) {
+		visible = full
+	}
+	tile := image.NewRGBA(visible)
+	drawShapedRunAt(tile, *run, float32(size), float32(scale), ink, pad, pad, isWide(full))
+	draw.Draw(dst, visible.Add(at), tile, visible.Min, draw.Over)
 }
 
 func quantize(v float32) (int, uint8) {
@@ -136,54 +177,140 @@ func quantize(v float32) (int, uint8) {
 	return i, uint8(q)
 }
 
-func (r *Rasterizer) glyph(key glyphKey, g shaping.Glyph, face *font.Face, height int) *glyphMask {
-	if m, ok := r.glyphs[key]; ok {
-		r.hits++
-		return m
+// add caches a mask, nil for a glyph without ink, emptying the cache first
+// when it would go over the budget. A mask over the budget by itself is not
+// cached.
+func (r *Rasterizer) add(key glyphKey, m *glyphMask) {
+	cost := glyphOverhead
+	if m != nil {
+		cost += len(m.mask.Pix)
 	}
-	r.misses++
+	if cost > r.budget {
+		return
+	}
+	if r.bytes+cost > r.budget {
+		r.Clear()
+	}
+	r.bytes += cost
+	r.glyphs[key] = m
+}
+
+// glyphTile is an outline glyph placed for rasterizing: its origin is at
+// (x, y), a quarter-pixel phase from the pixel origin.
+type glyphTile struct {
+	outline     font.GlyphOutline
+	scale, x, y float32
+	origin      image.Point
+	ink         image.Rectangle // around its outline, at most an em past its advance and line
+	wide        bool
+}
+
+func newGlyphTile(key glyphKey, g shaping.Glyph, height int) glyphTile {
+	outline, _ := key.face.GlyphData(key.gid).(font.GlyphOutline)
 	pad := max(1, int(math.Ceil(float64(key.size)*float64(key.scale))))
 	advance := int(math.Ceil(float64(g.Advance) / 64 * float64(key.scale)))
-	tile := image.NewRGBA(image.Rect(0, 0, max(1, advance)+2*pad, max(1, height)+2*pad))
-	single := shaping.Output{Face: face, Glyphs: []shaping.Glyph{g}}
-	single.Glyphs[0].XOffset = fixed.Int26_6(math.Round(float64(g.XOffset) + float64(key.fx)/glyphQuanta/float64(key.scale)*64))
-	single.Glyphs[0].YOffset = fixed.Int26_6(math.Round(float64(g.YOffset) - float64(key.fy)/glyphQuanta/float64(key.scale)*64))
-	drawShapedRunAt(tile, single, float32(key.size), key.scale, color.RGBA{255, 255, 255, 255}, pad, pad)
-	bounds := image.Rectangle{Min: image.Pt(tile.Rect.Max.X, tile.Rect.Max.Y)}
-	for y := 0; y < tile.Rect.Dy(); y++ {
-		for x := 0; x < tile.Rect.Dx(); x++ {
-			if tile.Pix[y*tile.Stride+x*4+3] != 0 {
-				bounds = bounds.Union(image.Rect(x, y, x+1, y+1))
-			}
+	full := image.Rect(0, 0, max(1, advance)+2*pad, max(1, height)+2*pad)
+	xOffset := fixed.Int26_6(math.Round(float64(g.XOffset) + float64(key.fx)/glyphQuanta/float64(key.scale)*64))
+	yOffset := fixed.Int26_6(math.Round(float64(g.YOffset) - float64(key.fy)/glyphQuanta/float64(key.scale)*64))
+	t := glyphTile{
+		outline: outline,
+		x:       float32(pad) + fixed266ToFloat(xOffset)*key.scale,
+		y:       float32(pad) - fixed266ToFloat(yOffset)*key.scale,
+		origin:  image.Pt(pad, pad),
+		wide:    isWide(full),
+	}
+	if upem := key.face.Upem(); upem != 0 {
+		t.scale = float32(key.size) * key.scale / float32(upem)
+		t.ink = outlineBounds(outline, t.scale, t.x, t.y).Intersect(full)
+	}
+	return t
+}
+
+// mask rasterizes the part of the glyph's ink within clip, nil when there is
+// none.
+func (t glyphTile) mask(clip image.Rectangle) *glyphMask {
+	clip = clip.Intersect(t.ink)
+	if clip.Empty() {
+		return nil
+	}
+	mask := image.NewAlpha(clip)
+	f := newFiller(mask, t.wide)
+	f.SetColor(color.White)
+	drawOutline(t.outline, f, t.scale, t.x, t.y)
+	f.Draw()
+	mask.Rect = mask.Rect.Sub(clip.Min)
+	return &glyphMask{mask: mask, offset: clip.Min.Sub(t.origin)}
+}
+
+func area(r image.Rectangle) int64 { return int64(r.Dx()) * int64(r.Dy()) }
+
+// largestTile is the most pixels of a glyph or run to render whole for dst:
+// what is larger than the picture is rendered only where the picture is, so a
+// raster's memory follows the picture's size and not the text's.
+func largestTile(dst *image.RGBA) int64 { return max(smallTile, area(dst.Rect)) }
+
+// isWide reports whether outlines that fill a tile need floating point.
+func isWide(tile image.Rectangle) bool { return tile.Dx() > vectorFloat || tile.Dy() > vectorFloat }
+
+// newFiller fills outlines given in a tile's coordinates into img, which is the
+// tile or a part of it. The part's pixels are the tile's: curves are flattened
+// before they are moved to the part, as where they lie decides how they round,
+// and a part of a wide tile is rasterized in floating point like the whole.
+func newFiller(img draw.Image, wide bool) *rasterx.Filler {
+	b := img.Bounds()
+	w, h := b.Dx(), b.Dy()
+	if wide {
+		w = max(w, vectorFloat+1)
+	}
+	return rasterx.NewFiller(w, h, &partScanner{rasterx.NewScannerGV(w, h, img, b), fixed.P(b.Min.X, b.Min.Y)})
+}
+
+// partScanner moves flattened outlines from a tile's coordinates to those of
+// the part of it that begins at origin.
+type partScanner struct {
+	*rasterx.ScannerGV
+	origin fixed.Point26_6
+}
+
+// Start begins a contour at p.
+func (s *partScanner) Start(p fixed.Point26_6) { s.ScannerGV.Start(p.Sub(s.origin)) }
+
+// Line continues a contour to p.
+func (s *partScanner) Line(p fixed.Point26_6) { s.ScannerGV.Line(p.Sub(s.origin)) }
+
+// outlineArgs is how many points each segment operation has.
+var outlineArgs = map[opentype.SegmentOp]int{
+	opentype.SegmentOpMoveTo: 1, opentype.SegmentOpLineTo: 1,
+	opentype.SegmentOpQuadTo: 2, opentype.SegmentOpCubeTo: 3,
+}
+
+// outlineBounds is a pixel rectangle around an outline drawn at (x, y). A
+// curve stays within its control points.
+func outlineBounds(outline font.GlyphOutline, scale, x, y float32) image.Rectangle {
+	minX, minY, maxX, maxY := math.Inf(1), math.Inf(1), math.Inf(-1), math.Inf(-1)
+	for _, s := range outline.Segments {
+		for _, p := range s.Args[:outlineArgs[s.Op]] {
+			px, py := float64(p.X*scale+x), float64(-p.Y*scale+y)
+			minX, maxX = min(minX, px), max(maxX, px)
+			minY, maxY = min(minY, py), max(maxY, py)
 		}
 	}
-	var m *glyphMask
-	if !bounds.Empty() {
-		mask := image.NewAlpha(image.Rect(0, 0, bounds.Dx(), bounds.Dy()))
-		for y := 0; y < bounds.Dy(); y++ {
-			for x := 0; x < bounds.Dx(); x++ {
-				mask.Pix[y*mask.Stride+x] = tile.Pix[(bounds.Min.Y+y)*tile.Stride+(bounds.Min.X+x)*4+3]
-			}
-		}
-		m = &glyphMask{mask: mask, offset: bounds.Min.Sub(image.Pt(pad, pad))}
-		if r.bytes+len(mask.Pix) > r.budget {
-			r.Clear()
-		}
-		r.bytes += len(mask.Pix)
+	if minX > maxX {
+		return image.Rectangle{}
 	}
-	r.glyphs[key] = m
-	return m
+	return image.Rect(int(math.Floor(minX))-1, int(math.Floor(minY))-1, int(math.Ceil(maxX))+1, int(math.Ceil(maxY))+1)
 }
 
 // drawShapedRunAt rasterizes a shaped glyph run into img starting at
-// (startX, startY) in output pixel coordinates.
+// (startX, startY) in output pixel coordinates. The image may be a part of
+// the run's tile, which wide describes.
 //
 // Adapted from github.com/go-text/render v0.2.1 (Renderer.DrawShapedRunAt,
 // drawOutline, drawBitmap, and drawSVG; Copyright 2021 The go-text authors,
 // Unlicense OR BSD-3-Clause), updated to import github.com/NimbleMarkets/oksvg
 // directly and decode bitmap glyph formats without global image.RegisterFormat
 // side effects.
-func drawShapedRunAt(img draw.Image, run shaping.Output, fontSize, pixScale float32, ink color.Color, startX, startY int) {
+func drawShapedRunAt(img draw.Image, run shaping.Output, fontSize, pixScale float32, ink color.Color, startX, startY int, wide bool) {
 	if run.Face == nil {
 		return
 	}
@@ -197,8 +324,7 @@ func drawShapedRunAt(img draw.Image, run shaping.Output, fontSize, pixScale floa
 	scale := fontSize * pixScale / float32(upem)
 
 	b := img.Bounds()
-	scanner := rasterx.NewScannerGV(b.Dx(), b.Dy(), img, b)
-	f := rasterx.NewFiller(b.Dx(), b.Dy(), scanner)
+	f := newFiller(img, wide)
 	f.SetColor(ink)
 	x := float32(startX)
 	y := float32(startY)
@@ -207,7 +333,10 @@ func drawShapedRunAt(img draw.Image, run shaping.Output, fontSize, pixScale floa
 		yPos := y - fixed266ToFloat(g.YOffset)*pixScale
 		switch format := run.Face.GlyphData(g.GlyphID).(type) {
 		case font.GlyphOutline:
-			drawOutline(format, f, scale, xPos, yPos)
+			// An outline off the picture could overflow the filler's 26.6.
+			if outlineBounds(format, scale, xPos, yPos).Overlaps(b) {
+				drawOutline(format, f, scale, xPos, yPos)
+			}
 		case font.GlyphBitmap:
 			_ = drawBitmap(g, format, img, f, scale, pixScale, ink, xPos, yPos)
 		case font.GlyphSVG:

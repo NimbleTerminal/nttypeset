@@ -18,6 +18,7 @@ import (
 
 	"github.com/alecthomas/chroma/v2"
 	"github.com/alecthomas/chroma/v2/styles"
+	"golang.org/x/image/math/fixed"
 )
 
 const fixtureCode = "func greeting() string {\n    return \"Hello, café!\"\n}"
@@ -1152,6 +1153,62 @@ func TestCodeChipWrapsByLine(t *testing.T) {
 	for i := 1; i < len(got); i++ {
 		if got[i].Min.Y < got[i-1].Max.Y {
 			t.Errorf("chips %v and %v overlap: one a line", got[i-1], got[i])
+		}
+	}
+}
+
+// chipDocument is prose full of short code spans, and one code span long
+// enough to wrap.
+func chipDocument() *Document {
+	spans := []Span{{Text: "The parameters are "}}
+	for range 2 {
+		for _, w := range []string{"w", "h", "x", "y", "ok", "err", "ctx", "id", "n", "i", "j", "k"} {
+			spans = append(spans, Span{Text: w, Style: Mono | Code}, Span{Text: ", "})
+		}
+	}
+	spans = append(spans, Span{Text: "as in "}, Span{Text: "gloss --serve --pick --prompt invoice report.pdf --dark --font technical", Style: Mono | Code}, Span{Text: "."})
+	return &Document{Blocks: []Block{{Kind: KindParagraph, Spans: spans}}}
+}
+
+func TestCodeChipsStayInTheContentWidth(t *testing.T) {
+	for _, width := range []int{300, 400, 600, 800} {
+		l := mustLayout(t, testEngine(t), chipDocument(), width, LayoutOptions{})
+		if err := l.Complete(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		if len(chips(l)) < 24 {
+			t.Fatalf("width %d: %d chips, want one for each code span at least", width, len(chips(l)))
+		}
+		for _, op := range l.ops {
+			if op.rect.Min.X < Margin || op.rect.Max.X > width-Margin+1 { // run rectangles round outward a pixel
+				t.Errorf("width %d: %v is outside the content, %d to %d", width, op.rect, Margin, width-Margin)
+			}
+		}
+	}
+}
+
+// A line takes the chips that fit with their padding, and not one pixel less.
+func TestCodeChipLineBreaksWhereThePaddingEnds(t *testing.T) {
+	e := testEngine(t)
+	spans := []Span{{Text: "press "}, {Text: "Esc", Style: Mono | Code}, {Text: " or "}, {Text: "Enter", Style: Mono | Code}}
+	var advance fixed.Int26_6
+	for _, r := range e.shape(spans, 25).runs {
+		advance += r.Advance
+	}
+	fits := 2*Margin + advance.Ceil() + 4*chipPad(25) // two chips, padded on both sides
+	for _, test := range []struct{ width, lines int }{{fits, 1}, {fits - 1, 2}} {
+		l := mustLayout(t, e, &Document{Blocks: []Block{{Spans: spans}}}, test.width, LayoutOptions{})
+		if err := l.Complete(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		lines := map[int]bool{}
+		for _, op := range l.ops {
+			if op.run != nil {
+				lines[op.baseline] = true
+			}
+		}
+		if len(lines) != test.lines {
+			t.Errorf("width %d: %d lines, want %d", test.width, len(lines), test.lines)
 		}
 	}
 }

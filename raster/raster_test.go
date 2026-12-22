@@ -5,6 +5,8 @@ import (
 	"image"
 	"image/color"
 	"image/png"
+	"runtime"
+	"strings"
 	"testing"
 
 	"github.com/go-text/typesetting/di"
@@ -107,5 +109,141 @@ func TestDrawBitmapAndSVGGlyphs(t *testing.T) {
 	wantSVG := color.RGBA{R: 0x10, G: 0x80, B: 0x40, A: 0xff}
 	if svgDst.RGBAAt(8, 8) != wantSVG {
 		t.Fatalf("SVG pixel = %v, want %v", svgDst.RGBAAt(8, 8), wantSVG)
+	}
+}
+
+// goRun is text shaped in the Go regular face at size.
+func goRun(t *testing.T, text string, size int) *shaping.Output {
+	t.Helper()
+	face, err := font.ParseTTF(bytes.NewReader(goregular.TTF))
+	if err != nil {
+		t.Fatal(err)
+	}
+	shaper := shaping.HarfbuzzShaper{}
+	runes := []rune(text)
+	run := shaper.Shape(shaping.Input{Text: runes, RunEnd: len(runes), Face: face, Size: fixed.I(size), Direction: di.DirectionLTR})
+	return &run
+}
+
+func liveHeap() int64 {
+	var m runtime.MemStats
+	runtime.GC()
+	runtime.GC()
+	runtime.ReadMemStats(&m)
+	return int64(m.HeapAlloc)
+}
+
+// The budget bounds the memory the cache keeps, bookkeeping included: small
+// masks at many scales, as from a smooth zoom, are mostly bookkeeping.
+func TestCacheBudgetCoversBookkeeping(t *testing.T) {
+	const budget = 2 << 20
+	run := goRun(t, "the quick brown fox jumps over the lazy dog", 25)
+	r := New(budget)
+	dst := image.NewRGBA(image.Rect(0, 0, 400, 40))
+	live := liveHeap()
+	for i := 0; r.Stats().Bytes < budget*9/10; i++ {
+		r.Draw(dst, run, 25, 0.2+float64(i)*0.0001, 4, 20, 20, color.RGBA{A: 255})
+	}
+	if n := liveHeap() - live; n > budget*5/4 {
+		t.Errorf("a cache with a budget of %d KiB holds %d KiB in %d entries", budget>>10, n>>10, r.Stats().Entries)
+	}
+	runtime.KeepAlive(r)
+}
+
+// Glyphs without ink take room in the cache too.
+func TestCacheCountsEmptyGlyphs(t *testing.T) {
+	run := goRun(t, " ", 25)
+	r := New(4096)
+	dst := image.NewRGBA(image.Rect(0, 0, 40, 40))
+	for i := range 2000 {
+		r.Draw(dst, run, 25, 1+float64(i)*0.001, 4, 20, 20, color.RGBA{A: 255})
+	}
+	if s := r.Stats(); s.Entries > 100 {
+		t.Errorf("a 4 KiB cache holds %d empty glyphs", s.Entries)
+	}
+}
+
+// A run drawn straight from its glyph data costs about the picture, however
+// long the run is.
+func TestDrawDirectAllocatesForThePicture(t *testing.T) {
+	run := goRun(t, strings.Repeat("wide ", 800), 25)
+	dst := image.NewRGBA(image.Rect(0, 0, 800, 40))
+	r := New(0)
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	r.DrawDirect(dst, run, 25, 2, 0, 30, 76, color.RGBA{A: 255})
+	runtime.ReadMemStats(&after)
+	if n := after.TotalAlloc - before.TotalAlloc; n > 8<<20 {
+		t.Errorf("an 800x40 picture of a 4,000-glyph run allocated %d MiB", n>>20)
+	}
+}
+
+// Whatever part of a run a picture shows, it shows the same pixels as a
+// picture of the whole run. Only what is too large to render whole, here a
+// mask of size 1,000 and a run from 100, may round its edges a few levels
+// differently.
+func TestPartialPicturesMatchTheWhole(t *testing.T) {
+	ink := color.RGBA{R: 20, G: 40, B: 80, A: 255}
+	draws := map[string]func(*image.RGBA, *shaping.Output, int, int, int){
+		"Draw": func(dst *image.RGBA, run *shaping.Output, size, x, y int) {
+			New(0).Draw(dst, run, size, 1, x, y, size, ink)
+		},
+		"DrawDirect": func(dst *image.RGBA, run *shaping.Output, size, x, y int) {
+			New(0).DrawDirect(dst, run, size, 1, x, y, size, ink)
+		},
+	}
+	exact := map[string]int{"Draw": 300, "DrawDirect": 25}
+	for _, size := range []int{25, 100, 300, 1000} {
+		run := goRun(t, "&g", size)
+		for name, drawRun := range draws {
+			limit := 0
+			if size > exact[name] {
+				limit = 8
+			}
+			whole := image.NewRGBA(image.Rect(0, 0, 2*size, 2*size))
+			drawRun(whole, run, size, 0, size)
+			ink := 0
+			for _, at := range []image.Point{{}, {X: size / 3, Y: size / 2}, {X: size, Y: size * 3 / 4}, {X: size * 3 / 4, Y: size}} {
+				part := image.NewRGBA(image.Rect(0, 0, 40, 30))
+				drawRun(part, run, size, -at.X, size-at.Y)
+				worst := 0
+				for y := range 30 {
+					for x := range 40 {
+						got, want := int(part.RGBAAt(x, y).A), int(whole.RGBAAt(at.X+x, at.Y+y).A)
+						worst = max(worst, got-want, want-got)
+						ink += want
+					}
+				}
+				if worst > limit {
+					t.Errorf("%s at size %d from %v is off the whole by %d of 255", name, size, at, worst)
+				}
+			}
+			if ink == 0 {
+				t.Errorf("%s at size %d: no part shows any ink", name, size)
+			}
+		}
+	}
+}
+
+// A small window on a huge glyph is rasterized in floating point, as the whole
+// glyph is: fixed point overflows and loses or fills whole spans.
+func TestWindowOnAHugeGlyph(t *testing.T) {
+	const size, side = 4000, 64
+	run := goRun(t, "W", size)
+	whole := image.NewRGBA(image.Rect(0, 0, size, size*3/4))
+	New(0).Draw(whole, run, size, 1, 0, size*3/4, size, color.RGBA{A: 255})
+	for top := 100; top < size*3/4-side; top += 300 {
+		for left := 0; left < size-side; left += 190 {
+			part := image.NewRGBA(image.Rect(0, 0, side, side))
+			New(0).Draw(part, run, size, 1, -left, size*3/4-top, size, color.RGBA{A: 255})
+			for y := range side {
+				for x := range side {
+					got, want := int(part.RGBAAt(x, y).A), int(whole.RGBAAt(left+x, top+y).A)
+					if max(got-want, want-got) > 64 {
+						t.Fatalf("pixel %d,%d of the window at %d,%d is %d, want %d", x, y, left, top, got, want)
+					}
+				}
+			}
+		}
 	}
 }

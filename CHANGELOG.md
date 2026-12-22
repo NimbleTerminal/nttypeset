@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Wrap inline code with the padding of its chips counted, so that a line of them stays in the content width; size table columns for that padding, and keep chips behind their text in centered and right-aligned cells.
+- Enforce `Limits.Deadline` inside a block, not only between blocks, and `Limits.Operations` while laying out a plain table.
+- Bound a raster's glyph tiles by the picture: a glyph or bitmap/SVG run larger than the picture is rendered only where the picture is. Edges of glyphs over about 170 pixels per em can differ from v0.4.0: by 1 of 255 levels at 275 pixels per em, 10 at 875 and about 50 at 4,000.
+- Count bookkeeping in the shaped-run and glyph-mask cache budgets, so that each holds no more than its limit. `raster.Stats.Bytes` includes it.
+
 ## v0.4.0 - 2026-12-13
 
 - Add the `Code` style for a padded, rounded background on each line of inline code. The goldmark adapter now applies `Mono|Code` to code spans.

@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strconv"
+	"time"
 
 	"github.com/go-text/typesetting/shaping"
 	"nimbleterminal.dev/nttypeset/raster"
@@ -50,6 +52,7 @@ type Engine struct {
 	rasterizer *raster.Rasterizer
 	limits     Limits
 	ctx        context.Context
+	stopAt     time.Time // When the layout in progress is out of time; zero between layouts.
 	// fontGeneration counts font changes; a Layout made before the latest
 	// one is stale.
 	fontGeneration int
@@ -169,12 +172,17 @@ func (e *Engine) enter(ctx context.Context) func() {
 	return func() { e.ctx = previous }
 }
 
-// check panics with the context's error once it is done. The panic is
-// recovered at the Layout boundary and returned as an error.
+// check panics with the context's error once it is done, and with a
+// *LimitError once the layout in progress has run past Limits.Deadline. The
+// panic is recovered at the Layout boundary and returned as an error.
 func (e *Engine) check() {
 	if e.ctx != nil {
 		if err := e.ctx.Err(); err != nil {
 			panic(err)
 		}
+	}
+	if !e.stopAt.IsZero() && time.Now().After(e.stopAt) {
+		d := e.limits.Deadline
+		panic(&LimitError{What: "typeset layout exceeds " + strconv.FormatFloat(d.Seconds(), 'f', -1, 64) + " seconds", Limit: int64(d)})
 	}
 }

@@ -107,7 +107,7 @@ func (l *Layout) styledTable(b *Block, x, width int) {
 				advance += run.Advance.Ceil()
 			}
 			inset := b.Table.Cells[r][i].insets()
-			weights[i] = max(weights[i], min(width/2, max(80, advance+inset.Left+inset.Right)))
+			weights[i] = max(weights[i], min(width/2, max(80, advance+chipRoom(s, tableSize(b))+inset.Left+inset.Right)))
 		}
 	}
 	for _, w := range weights {
