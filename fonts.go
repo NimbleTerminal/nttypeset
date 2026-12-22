@@ -170,7 +170,18 @@ type faces struct {
 	extra          []fallbackFamily
 	missing        map[rune]bool
 	fallbackUsed   map[string]bool
+	unpositioned   map[*font.Face]*font.Face
 	src            FaceSource
+}
+
+// withoutPositions returns face without its positioning tables, from a cache.
+func (f *faces) withoutPositions(face *font.Face) *font.Face {
+	if f.unpositioned[face] == nil {
+		plain := *face.Font
+		plain.GPOS, plain.Kern = font.GPOS{}, nil
+		f.unpositioned[face] = font.NewFace(&plain)
+	}
+	return f.unpositioned[face]
 }
 
 // fallbackFamily caches each extra family's faces, including failed loads.
@@ -216,6 +227,7 @@ func newFaces(src FaceSource, look FontLook) (*faces, error) {
 		extra:        extra,
 		missing:      map[rune]bool{},
 		fallbackUsed: map[string]bool{},
+		unpositioned: map[*font.Face]*font.Face{},
 		src:          src,
 	}, nil
 }

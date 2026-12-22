@@ -6,7 +6,9 @@ import (
 	"unicode"
 
 	"github.com/go-text/typesetting/font"
+	"github.com/go-text/typesetting/shaping"
 	"golang.org/x/image/font/gofont/goregular"
+	"golang.org/x/image/math/fixed"
 	"nimbleterminal.dev/nttypeset/internal/testfonts"
 )
 
@@ -380,5 +382,77 @@ func TestAccentsShareTheFontOfTheirLetter(t *testing.T) {
 				t.Errorf("fonts %s, want %s", got, tc.want)
 			}
 		})
+	}
+}
+
+// Some fonts have positions for accents but leave out letters, such as the x
+// of Literata. The shaper leaves an accent on those at the pen, after the letter.
+func TestAccentsWithoutAPositionGoOverTheirLetter(t *testing.T) {
+	const size = 100
+	letters := "abxЯ"
+	for _, text := range []string{"x\u0301", "ax\u0301b", "b\u0301Я\u0301", "x\u0301\u0301"} {
+		e := testEngine(t)
+		face := e.faces.faces[0]
+		face.Cmap = covers{face.Cmap, letters + "\u0301"}
+		face.GPOS.Lookups = []font.GPOSLookup{} // A table without this accent.
+		s, err := e.shapeForTest([]Span{{Text: text}}, size)
+		if err != nil {
+			t.Fatal(err)
+		}
+		accents := 0
+		for _, run := range s.runs {
+			if run.Face != face {
+				t.Errorf("%q: a run is not in the look's font", text)
+			}
+			var letter shaping.Glyph
+			var pen, start, top fixed.Int26_6
+			for _, g := range run.Glyphs {
+				if g.Advance != 0 {
+					letter, start, top = g, pen, g.YBearing
+					pen += g.Advance
+					continue
+				}
+				accents++
+				middle := pen + g.XOffset + g.XBearing + g.Width/2
+				if off := middle - (start + letter.Advance/2); off < -64 || off > 64 {
+					t.Errorf("%q: accent %d is %v pixels off the middle of its letter", text, accents, off)
+				}
+				if bottom := g.YOffset + g.YBearing + g.Height; bottom < top-fixed.I(size)/4 {
+					t.Errorf("%q: accent %d is %v below the top of what it is over", text, accents, top-bottom)
+				}
+				if g.YOffset <= 0 {
+					t.Errorf("%q: accent %d is not raised over its letter", text, accents)
+				}
+				top = g.YOffset + g.YBearing
+			}
+		}
+		if want := strings.Count(text, "\u0301"); accents != want {
+			t.Errorf("%q: %d accents, want %d", text, accents, want)
+		}
+	}
+}
+
+// The numbers are those of the fonts named, at 1,000 pixels an em.
+func TestStrayAccent(t *testing.T) {
+	glyph := func(advance, offset, bearing, width int) shaping.Glyph {
+		return shaping.Glyph{Advance: fixed.I(advance), XOffset: fixed.I(offset), XBearing: fixed.I(bearing), Width: fixed.I(width)}
+	}
+	for _, tc := range []struct {
+		name           string
+		letter, accent shaping.Glyph
+		text           string
+		want           bool
+	}{
+		{"Literata x, no position", glyph(567, 0, 7, 557), glyph(0, 0, -140, 280), "x\u0304", true},
+		{"JetBrains Mono x, a cell to the right", glyph(600, 0, 50, 500), glyph(0, 0, 140, 320), "x\u0304", true},
+		{"Literata m, placed", glyph(970, 0, 46, 893), glyph(0, -476, -151, 303), "m\u0302", false},
+		{"Iosevka x, drawn over the letter", glyph(500, 0, 54, 392), glyph(0, 0, -400, 300), "x\u0304", false},
+		{"right to left, the letter after its accent", glyph(0, 0, -140, 280), glyph(567, 0, 7, 557), "\u05d0\u0301", false},
+		{"Arabic mark", glyph(567, 0, 7, 557), glyph(0, 0, -140, 280), "\u0628\u064e", false},
+		{"Devanagari mark", glyph(567, 0, 7, 557), glyph(0, 0, -140, 280), "\u0915\u0941", false},
+	} {
+		if got := strayAccent(tc.letter, tc.accent, []rune(tc.text)); got != tc.want {
+			t.Errorf("%s: stray = %v, want %v", tc.name, got, tc.want)
+		}
 	}
 }
