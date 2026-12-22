@@ -5,6 +5,8 @@ import (
 	"image"
 	"image/color"
 	"math/bits"
+
+	"golang.org/x/image/math/fixed"
 )
 
 // CellFormat supplies physical insets, paint and horizontal text alignment.
@@ -94,48 +96,88 @@ func (l *Layout) tableOperationBudget(pending int) {
 	}
 }
 
-func (l *Layout) styledTable(b *Block, x, width int) {
-	cols := len(b.Rows[0])
-	weights := make([]int, cols)
-	var sum uint64
+// tableStyle is a table's decoration: a TableFormat's cells, or the defaults
+// of a table without one, whose colors are the palette's.
+type tableStyle struct {
+	cells        [][]CellFormat // nil gives every cell the format each
+	each         CellFormat
+	header, rule fillRole // behind the first row, and along the bottom of every row
+}
+
+func (b *Block) tableStyle() tableStyle {
+	if b.Table != nil {
+		return tableStyle{cells: b.Table.Cells}
+	}
+	return tableStyle{each: CellFormat{Padding: Insets{Top: 10, Right: 12, Bottom: 10, Left: 12}}, header: fillHeader, rule: fillBorder}
+}
+
+func (s *tableStyle) cell(row, col int) *CellFormat {
+	if s.cells == nil {
+		return &s.each
+	}
+	return &s.cells[row][col]
+}
+
+// columnWeights shares a table's width out by the widest cell of each column.
+// The first row says how many columns there are; without a TableFormat, other
+// rows may have fewer cells, and any more are left out.
+func (l *Layout) columnWeights(b *Block, style *tableStyle, size, width int) (weights []int, sum uint64) {
+	weights = make([]int, len(b.Rows[0]))
 	for r, row := range b.Rows {
 		l.e.check()
-		for i, cell := range row {
-			s := l.e.shape(cell, tableSize(b))
-			advance := 0
+		for i, cell := range row[:min(len(row), len(weights))] {
+			s := l.e.shape(cell, size)
+			var advance fixed.Int26_6
 			for _, run := range s.runs {
-				advance += run.Advance.Ceil()
+				// Explicit cells have always rounded up each run, and default
+				// ones the sum. Either way for both would move columns.
+				if style.cells != nil {
+					advance += fixed.I(run.Advance.Ceil())
+				} else {
+					advance += run.Advance
+				}
 			}
-			inset := b.Table.Cells[r][i].insets()
-			weights[i] = max(weights[i], min(width/2, max(80, advance+chipRoom(s, tableSize(b))+inset.Left+inset.Right)))
+			inset := style.cell(r, i).insets()
+			weights[i] = max(weights[i], min(width/2, max(80, advance.Ceil()+chipRoom(s, size)+inset.Left+inset.Right)))
 		}
 	}
 	for _, w := range weights {
 		sum += uint64(w)
 	}
+	return weights, sum
+}
+
+// table lays a table's rows from l.y down. It reports false, with nothing
+// laid, for a width with no room for columns.
+func (l *Layout) table(b *Block, size, x, width int) bool {
+	if len(b.Rows) == 0 || len(b.Rows[0]) == 0 {
+		return true
+	}
+	style := b.tableStyle()
+	weights, sum := l.columnWeights(b, &style, size, width)
 	if sum == 0 {
-		return
+		return false
 	}
 	for r, row := range b.Rows {
-		l.e.check()
+		row = row[:min(len(row), len(weights))]
 		var ops []operation
-		widths := make([]int, cols)
+		widths := make([]int, len(row))
 		xx, height := x, 0
 		for i, cell := range row {
 			l.e.check()
-			style := b.Table.Cells[r][i]
-			inset := style.insets()
+			format := style.cell(r, i)
+			inset := format.insets()
 			// Avoid overflow on 32-bit hosts and very wide logical layouts.
 			hi, lo := bits.Mul64(uint64(width), uint64(weights[i]))
 			share, _ := bits.Div64(hi, lo, sum)
 			w := int(share)
-			if i == cols-1 {
+			if i == len(weights)-1 {
 				w = x + width - xx
 			}
 			widths[i] = w
 			contentWidth := max(1, w-inset.Left-inset.Right)
-			cellOps, h := l.text(cell, tableSize(b), xx+inset.Left, l.y+inset.Top, contentWidth)
-			alignCell(cellOps, xx+inset.Left, contentWidth, style.TextAlign)
+			cellOps, h := l.text(cell, size, xx+inset.Left, l.y+inset.Top, contentWidth)
+			alignCell(cellOps, xx+inset.Left, contentWidth, format.TextAlign)
 			l.tableOperationBudget(len(ops) + len(cellOps))
 			ops = append(ops, cellOps...)
 			height = max(height, h+inset.Top+inset.Bottom)
@@ -144,19 +186,26 @@ func (l *Layout) styledTable(b *Block, x, width int) {
 		if l.y+height+Margin > l.e.limits.Height {
 			panic(&LimitError{What: "typeset table exceeds layout height", Limit: int64(l.e.limits.Height)})
 		}
+		if r == 0 && style.header != fillNone {
+			l.rect(image.Rect(x, l.y, x+width, l.y+height), style.header)
+		}
 		xx = x
-		for i, c := range b.Table.Cells[r] {
-			box := image.Rect(xx, l.y, xx+widths[i], l.y+height)
+		for i, w := range widths {
+			c := style.cell(r, i)
+			box := image.Rect(xx, l.y, xx+w, l.y+height)
 			l.solid(box, c.Background)
 			l.solid(image.Rect(box.Min.X, box.Min.Y, min(box.Max.X, box.Min.X+c.Left.Width), box.Max.Y), c.Left.Color)
 			l.solid(image.Rect(max(box.Min.X, box.Max.X-c.Right.Width), box.Min.Y, box.Max.X, box.Max.Y), c.Right.Color)
 			l.solid(image.Rect(box.Min.X, box.Min.Y, box.Max.X, min(box.Max.Y, box.Min.Y+c.Top.Width)), c.Top.Color)
 			l.solid(image.Rect(box.Min.X, max(box.Min.Y, box.Max.Y-c.Bottom.Width), box.Max.X, box.Max.Y), c.Bottom.Color)
 			l.tableOperationBudget(len(ops))
-			xx += widths[i]
+			xx += w
 		}
 		l.ops = append(l.ops, ops...)
+		if style.rule != fillNone {
+			l.rect(image.Rect(x, l.y+height-1, x+width, l.y+height), style.rule)
+		}
 		l.y += height
 	}
-	l.y += blockGap(b, 20)
+	return true
 }

@@ -99,7 +99,9 @@ Root package `nttypeset`:
 | `fonts.go` | `FontLook`, `ResolveFont`, `FontKey`, `FaceSource`, face loading and glyph fallback. |
 | `engine.go` | `Engine`, `NewEngine` and the `Option`s; cancellation through `enter` and `check`. |
 | `shape.go` | The shaping pipeline and the bounded shaped-run cache. |
-| `layout.go` | `Layout`, incremental layout, `text`, blocks and tables, `Bounds`, and the `guard` that recovers panics. |
+| `layout.go` | `Layout`, incremental layout, `text`, blocks, `Bounds`, and the `guard` that recovers panics. |
+| `sections.go` | `Section`, `BlockFormat` and `Block.style`, which fills in each kind's default spacing, inset and fill; `Anchor`, `Layout.AnchorBounds` and `Layout.SourceAt`. |
+| `table.go` | `TableFormat`, `CellFormat` and the layout of every table; `Block.tableStyle` holds the default decoration. |
 | `lines.go` | `Lines`: source text as a line document. |
 | `highlight.go` | `Highlight`: chroma tokens as styled spans. |
 | `view.go` | `View`: the region of the page and the raster it maps to; `Project` and `Unproject`. |
