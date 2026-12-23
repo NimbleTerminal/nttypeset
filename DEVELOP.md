@@ -153,8 +153,10 @@ and press `y` and check the clipboard, scroll with the wheel, and record what yo
 
 ## Releases
 
-This is a Go library: CI runs for branches, pull requests, and tags. Release
-publication is manual, and there is no binary packaging.
+This is a Go library: CI runs for pull requests, pushes to `main`, and release
+tags matching `v*`. For a branch without a pull request, start it by hand:
+`gh workflow run ci.yml --ref BRANCH`. Release publication is manual, and there
+is no binary packaging.
 
 The `nimbleterminal.dev/nttypeset` `go-import` metadata already resolves to
 `github.com/NimbleTerminal/nttypeset`. To release, update CHANGELOG.md, run
