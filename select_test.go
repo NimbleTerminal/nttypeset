@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 	"unicode"
+
+	"golang.org/x/image/math/fixed"
 )
 
 const selectWidth = 400
@@ -316,5 +318,191 @@ func TestNilSelected(t *testing.T) {
 	}
 	if got := s.Text(); got != "" {
 		t.Fatalf("Text = %q", got)
+	}
+}
+
+// selectAll is the text from the document's first rune to its last.
+func selectAll(t *testing.T, l *Layout) string {
+	t.Helper()
+	first, last := -1, -1
+	for i, op := range l.ops {
+		if op.run != nil && !op.gutter {
+			if first < 0 {
+				first = i
+			}
+			last = i
+		}
+	}
+	a, b := l.ops[first], l.ops[last]
+	s, err := l.Select(context.Background(), Selection{
+		Anchor: Place{Block: a.block, Para: a.para, Placed: true},
+		Focus:  Place{Block: b.block, Para: b.para, Rune: 1 << 20, Placed: true},
+	})
+	if err != nil || s == nil {
+		t.Fatalf("select: %v %v", s, err)
+	}
+	return s.Text()
+}
+
+func TestCopiedTableIsTheSameAtEveryWidth(t *testing.T) {
+	one := func(s string) []Span { return []Span{{Text: s}} }
+	doc := &Document{Blocks: []Block{
+		{Kind: KindParagraph, Spans: one("before")},
+		{Kind: KindTable, Rows: [][][]Span{
+			{one("name"), one("notes"), one("n")},
+			{one("ann"), one("some words that wrap in a narrow table"), one("1")},
+			{one("bob"), nil, one("2")},
+			{nil, one("two\nlines"), one("3")},
+			{nil, nil, nil},
+			{one("eve")},
+			{one("joe"), one("over\n\nblank"), one("5"), one("left out")},
+			{one("sue"), nil, one("6")},
+		}},
+		{Kind: KindTable, Rows: [][][]Span{{one("a"), one("b")}, {one("c"), one("d")}, {one("e"), one("f")}}},
+		{Kind: KindParagraph, Spans: one("after")},
+	}}
+	const want = "before\n\n" +
+		"name\tnotes\tn\n" +
+		"ann\tsome words that wrap in a narrow table\t1\n" +
+		"bob\t\t2\n" +
+		"\ttwo\nlines\t3\n" +
+		"\n" +
+		"eve\n" +
+		"joe\tover\n\nblank\t5\n" +
+		"sue\t\t6" +
+		"\n\na\tb\nc\td\ne\tf" +
+		"\n\nafter"
+	for _, width := range []int{1200, 700, 420, 330, 2*Margin + 60} {
+		if got := selectAll(t, selectLayout(t, testEngine(t), doc, width, LayoutOptions{})); got != want {
+			t.Errorf("%d wide:\n got %q\nwant %q", width, got, want)
+		}
+	}
+}
+
+func TestCopiedCodeKeepsItsBlankLines(t *testing.T) {
+	const code = "\tif a {\n\n\t\tb()\n\n\n\t}"
+	doc := &Document{Blocks: []Block{{Kind: KindCode, Spans: []Span{{Text: code, Style: Mono}}}}}
+	if got := selectAll(t, selectLayout(t, testEngine(t), doc, 600, LayoutOptions{})); got != code {
+		t.Errorf("copied %q, want %q", got, code)
+	}
+}
+
+// hebrew is a paragraph of three words whose styles change between letters
+// that touch, the case that puts runs next to each other from right to left.
+func hebrew() []Span {
+	return []Span{{Text: "אבג"}, {Text: "דהו", Style: Bold}, {Text: "זחט יכל"}}
+}
+
+func TestSelectionOfRightToLeftText(t *testing.T) {
+	ctx := context.Background()
+	text := []rune("אבגדהוזחט יכל")
+	for _, width := range []int{600, 2*Margin + 70} {
+		l := selectLayout(t, testEngine(t), &Document{Blocks: []Block{{Kind: KindParagraph, Spans: hebrew()}}}, width, LayoutOptions{})
+		if got := selectAll(t, l); got != string(text) {
+			t.Errorf("%d wide: copied %+q, want %+q", width, got, string(text))
+		}
+		for from := range text {
+			for to := from + 1; to <= len(text); to++ {
+				s, err := l.Select(ctx, Selection{Anchor: Place{Rune: from, Placed: true}, Focus: Place{Rune: to, Placed: true}})
+				if err != nil || s == nil {
+					t.Fatalf("select: %v %v", s, err)
+				}
+				if got, want := strings.TrimSpace(s.Text()), strings.TrimSpace(string(text[from:to])); got != want {
+					t.Errorf("%d wide: runes %d to %d copy as %+q, want %+q", width, from, to, got, want)
+				}
+			}
+		}
+	}
+}
+
+func TestHighlightOfRightToLeftText(t *testing.T) {
+	ctx := context.Background()
+	l := selectLayout(t, testEngine(t), &Document{Blocks: []Block{{Kind: KindParagraph, Spans: []Span{{Text: "אבגד"}}}}}, 600, LayoutOptions{})
+	if len(l.ops) != 1 {
+		t.Fatalf("%d operations, want one run", len(l.ops))
+	}
+	op := &l.ops[0]
+	// The first letter is the last glyph, at the right end.
+	edges := []int{op.rect.Max.X}
+	pos := fixed.I(op.rect.Max.X)
+	for i := len(op.run.Glyphs) - 1; i >= 0; i-- {
+		pos -= op.run.Glyphs[i].Advance
+		edges = append(edges, pos.Round())
+	}
+	near := func(a, b int) bool { return a-b <= 1 && b-a <= 1 }
+	for from := range 4 {
+		for to := from + 1; to <= 4; to++ {
+			s, err := l.Select(ctx, Selection{Anchor: Place{Rune: from, Placed: true}, Focus: Place{Rune: to, Placed: true}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			x0, x1, ok := s.span(l, op)
+			if !ok || !near(x0, edges[to]) || !near(x1, edges[from]) {
+				t.Errorf("runes %d to %d highlight %d to %d (%v), want %d to %d", from, to, x0, x1, ok, edges[to], edges[from])
+			}
+			if m0, m1, ok := markSpan(Mark{Start: from, End: to}, op); !ok || m0 != x0 || m1 != x1 {
+				t.Errorf("runes %d to %d are marked %d to %d (%v), and highlighted %d to %d", from, to, m0, m1, ok, x0, x1)
+			}
+		}
+	}
+	// A point takes the side of the letter it is nearest to.
+	for i := range 4 {
+		left, right := edges[i+1], edges[i]
+		for x, want := range map[int]int{left + 1: i + 1, right - 2: i} {
+			if c, ok := l.caretAt(image.Pt(x, mid(op))); !ok || l.placed(Place{}, c).Rune != want {
+				t.Errorf("point %d of letter %d is rune %d, want %d", x, i, l.placed(Place{}, c).Rune, want)
+			}
+		}
+	}
+	// Beside the line is its start on the left and its end on the right, as
+	// the page reads from left to right.
+	for x, want := range map[int]int{0: 0, 599: 4} {
+		if c, _ := l.caretAt(image.Pt(x, mid(op))); l.placed(Place{}, c).Rune != want {
+			t.Errorf("point %d beside the line is rune %d, want %d", x, l.placed(Place{}, c).Rune, want)
+		}
+	}
+}
+
+func TestPlacePastTheTextIsItsEnd(t *testing.T) {
+	doc := &Document{Blocks: []Block{{Kind: KindParagraph, Spans: []Span{{Text: "some words"}}}}}
+	l := selectLayout(t, testEngine(t), doc, 600, LayoutOptions{})
+	p := mustSelect(t, l, Selection{Anchor: Place{Rune: -5, Placed: true}, Focus: Place{Rune: 99, Placed: true}}).Places()
+	if p.Anchor.Rune != 0 || p.Focus.Rune != len("some words") {
+		t.Errorf("selected runes %d to %d, want 0 to %d", p.Anchor.Rune, p.Focus.Rune, len("some words"))
+	}
+}
+
+func TestPointBesideRunsOfALine(t *testing.T) {
+	at := func(l *Layout, x int) int {
+		c, ok := l.caretAt(image.Pt(x, mid(&l.ops[0])))
+		if !ok {
+			t.Fatalf("no text at %d", x)
+		}
+		return c.rune
+	}
+	// The first runs of the text are the last of the line.
+	l := selectLayout(t, testEngine(t), &Document{Blocks: []Block{{Kind: KindParagraph, Spans: hebrew()}}}, 600, LayoutOptions{})
+	if left, right := at(l, 0), at(l, 599); left != 0 || right != 13 {
+		t.Errorf("beside the line are runes %d and %d, want 0 and 13", left, right)
+	}
+	// In the gap beside a code chip is the end of the run before the gap.
+	l = selectLayout(t, testEngine(t), &Document{Blocks: []Block{{Kind: KindParagraph, Spans: []Span{{Text: "one"}, {Text: "two", Style: Code}, {Text: "three"}}}}}, 600, LayoutOptions{})
+	var prev *operation
+	gaps := 0
+	for i := range l.ops {
+		op := &l.ops[i]
+		if op.run == nil {
+			continue
+		}
+		if prev != nil && op.rect.Min.X > prev.rect.Max.X {
+			gaps++
+			if got, want := at(l, prev.rect.Max.X), prev.run.Runes.Offset+prev.run.Runes.Count; got != want {
+				t.Errorf("the gap after %q is rune %d, want %d", string(prev.text[:want]), got, want)
+			}
+		}
+		prev = op
+	}
+	if gaps != 2 {
+		t.Errorf("%d gaps, want one on each side of the code chip", gaps)
 	}
 }

@@ -329,7 +329,7 @@ func (l *Layout) SourceAt(ctx context.Context, p Place) (id string, found bool, 
 		if !ok {
 			return "", false, nil
 		}
-		block = l.ops[c.op].block
+		block = c.block
 	}
 	id = l.doc.Blocks[block].SourceID
 	if id != "" {

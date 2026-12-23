@@ -236,6 +236,20 @@ func shareWidth(columns []column, width int) []int {
 	return widths
 }
 
+// cells is the cell of each paragraph of a table, its column as X and its row
+// as Y. Every line of a cell is a paragraph, and an empty cell is one.
+func (b *Block) cells() []image.Point {
+	var cells []image.Point
+	for r, row := range b.Rows {
+		for i, cell := range row[:min(len(row), len(b.Rows[0]))] {
+			for range splitParagraphs(cell) {
+				cells = append(cells, image.Pt(i, r))
+			}
+		}
+	}
+	return cells
+}
+
 // table lays a table's rows from l.y down. It reports false, with nothing
 // laid, for a width with no room for columns.
 func (l *Layout) table(b *Block, size, x, width int) bool {
