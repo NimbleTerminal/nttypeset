@@ -118,27 +118,116 @@ func (l *Layout) place(p Place) (caret, bool) {
 	return caret{p.Block, p.Para, max(from, min(to, p.Rune))}, found
 }
 
-// caretAt is the text place nearest a point: on the line the point is on,
-// or else the nearest line, before the glyph the point is in or after it,
-// or at the line's start or end when the point is beside it.
-func (l *Layout) caretAt(p image.Point) (caret, bool) {
+// selectable reports whether the operation is text to select.
+func (op *operation) selectable() bool { return op.run != nil && !op.gutter }
+
+// nearestLine is the operation of those in whose line is nearest to page y;
+// -1 for none.
+func (l *Layout) nearestLine(y int, in func(*operation) bool) int {
 	best, dist := -1, 0
 	for i := range l.ops {
 		op := &l.ops[i]
-		if op.run == nil || op.gutter {
+		if !in(op) {
 			continue
 		}
-		d := max(op.rect.Min.Y-p.Y, p.Y-op.rect.Max.Y+1, 0)
+		d := max(op.rect.Min.Y-y, y-op.rect.Max.Y+1, 0)
 		if best < 0 || d < dist {
 			best, dist = i, d
 		}
 	}
+	return best
+}
+
+// ends is the first and the last place in the text operations in, of which
+// there is at least one.
+func (l *Layout) ends(in func(*operation) bool) (start, end caret) {
+	found := false
+	for i := range l.ops {
+		op := &l.ops[i]
+		if !in(op) {
+			continue
+		}
+		from := caret{op.block, op.para, op.run.Runes.Offset}
+		to := from
+		to.rune += op.run.Runes.Count
+		if !found || from.before(start) {
+			start = from
+		}
+		if !found || end.before(to) {
+			end = to
+		}
+		found = true
+	}
+	return start, end
+}
+
+// inTable finds the place for a point nearest to the row of a table that has
+// operation near. The lines of a row's cells are side by side, so the nearest
+// line is that of the longest cell, wherever the point is. Above and below the
+// table, the place is its start and its end; in an empty cell, the end of the
+// text before it in the row, or else the start of the text after it. Otherwise
+// found is false, and the place is in the operations in: the text of the
+// point's cell, or the text it is on, which can be wider than its column.
+func (l *Layout) inTable(g grid, near *operation, p image.Point) (in func(*operation) bool, c caret, found bool) {
+	block := near.block
+	in = func(op *operation) bool { return op.selectable() && op.block == block }
+	if p.Y < g.rect.Min.Y {
+		c, _ = l.ends(in)
+		return in, c, true
+	}
+	if p.Y >= g.rect.Max.Y {
+		_, c = l.ends(in)
+		return in, c, true
+	}
+	for i := range l.ops {
+		if op := &l.ops[i]; in(op) && p.In(op.rect) {
+			return func(o *operation) bool { return o == op }, caret{}, false
+		}
+	}
+	cells := l.doc.Blocks[block].cells()
+	at := image.Pt(0, cells[near.para].Y)
+	for i, left := range g.columns {
+		if left <= p.X {
+			at.X = i
+		}
+	}
+	cell := image.Pt(-1, at.Y)
+	for i := range l.ops {
+		if op := &l.ops[i]; in(op) && cells[op.para].Y == at.Y && (cell.X < 0 || cells[op.para].X <= at.X) {
+			cell.X = cells[op.para].X
+		}
+	}
+	in = func(op *operation) bool { return op.selectable() && op.block == block && cells[op.para] == cell }
+	switch start, end := l.ends(in); {
+	case cell.X < at.X:
+		return in, end, true
+	case cell.X > at.X:
+		return in, start, true
+	}
+	return in, caret{}, false
+}
+
+// caretAt is the text place nearest a point: on the line the point is on,
+// or else the nearest line, before the glyph the point is in or after it,
+// or at the line's start or end when the point is beside it. In a table, that
+// is a line of the point's cell.
+func (l *Layout) caretAt(p image.Point) (caret, bool) {
+	in := (*operation).selectable
+	best := l.nearestLine(p.Y, in)
 	if best < 0 {
 		return caret{}, false
 	}
+	if g, ok := l.grids[l.ops[best].block]; ok {
+		var c caret
+		var found bool
+		if in, c, found = l.inTable(g, &l.ops[best], p); found {
+			return c, true
+		}
+		best = l.nearestLine(p.Y, in)
+	}
 	line := l.ops[best].rect
 	onLine := func(op *operation) bool {
-		return op.run != nil && !op.gutter && op.rect.Min.Y == line.Min.Y && op.rect.Max.Y == line.Max.Y
+		return in(op) && op.rect.Min.Y == line.Min.Y && op.rect.Max.Y == line.Max.Y
 	}
 	first, before := best, -1
 	for i := range l.ops {

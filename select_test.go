@@ -485,6 +485,13 @@ func TestPointBesideRunsOfALine(t *testing.T) {
 	if left, right := at(l, 0), at(l, 599); left != 0 || right != 13 {
 		t.Errorf("beside the line are runes %d and %d, want 0 and 13", left, right)
 	}
+	// Nor are they the start of a table, which is above it, or its end below.
+	l = selectLayout(t, testEngine(t), &Document{Blocks: []Block{{Kind: KindTable, Rows: [][][]Span{{hebrew()}}}}}, 600, LayoutOptions{})
+	above, _ := l.caretAt(image.Pt(300, 0))
+	below, _ := l.caretAt(image.Pt(300, l.y+100))
+	if above.rune != 0 || below.rune != 13 {
+		t.Errorf("above and below a table are runes %d and %d, want 0 and 13", above.rune, below.rune)
+	}
 	// In the gap beside a code chip is the end of the run before the gap.
 	l = selectLayout(t, testEngine(t), &Document{Blocks: []Block{{Kind: KindParagraph, Spans: []Span{{Text: "one"}, {Text: "two", Style: Code}, {Text: "three"}}}}}, 600, LayoutOptions{})
 	var prev *operation
@@ -504,5 +511,86 @@ func TestPointBesideRunsOfALine(t *testing.T) {
 	}
 	if gaps != 2 {
 		t.Errorf("%d gaps, want one on each side of the code chip", gaps)
+	}
+}
+
+func TestDragOverATableWithWrappedCells(t *testing.T) {
+	one := func(s string) []Span { return []Span{{Text: s}} }
+	const long = "some words that wrap in a narrow table column"
+	table := Block{Kind: KindTable, ColumnAlign: []string{"left", "left", "right"}, Rows: [][][]Span{
+		{one("aa"), one("bb"), one("cccc")},
+		{one("dd"), one(long), nil},
+		{nil, one(long), one("ff")},
+		{one("gg"), one(long), one("hh")},
+	}}
+	const all = "aa\tbb\tcccc\ndd\t" + long + "\n\t" + long + "\tff\ngg\t" + long + "\thh"
+	l := selectLayout(t, testEngine(t), &Document{Blocks: []Block{
+		{Kind: KindParagraph, Spans: one("before")}, table, {Kind: KindParagraph, Spans: one("after")}, table,
+	}}, 330, LayoutOptions{})
+	first, last := Place{Block: 1, Placed: true}, Place{Block: 1, Para: 11, Rune: 2, Placed: true}
+	drag := func(name string, from Place, x, y int, want string) {
+		t.Helper()
+		s := mustSelect(t, l, Selection{Anchor: from, Focus: Place{Point: image.Pt(x, y)}})
+		if got := s.Text(); got != want {
+			t.Errorf("%s, at %d,%d:\n got %q\nwant %q", name, x, y, got, want)
+		}
+	}
+	// lines is the rectangles of a paragraph's lines in the first table.
+	lines := func(para int) (all []image.Rectangle) {
+		for _, op := range l.ops {
+			if op.run != nil && op.block == 1 && op.para == para && (len(all) == 0 || all[len(all)-1].Min.Y != op.rect.Min.Y) {
+				all = append(all, op.rect)
+			}
+		}
+		return all
+	}
+	middle := func(r image.Rectangle) int { return (r.Min.Y + r.Max.Y) / 2 }
+	b := l.Bounds()[1]
+	long1, long2, long3 := lines(4), lines(7), lines(10)
+	if len(long1) < 3 || len(long2) < 3 || len(long3) < 3 {
+		t.Fatalf("the long cells take %d, %d and %d lines, want 3 or more", len(long1), len(long2), len(long3))
+	}
+	for _, x := range []int{0, lines(9)[0].Min.X + 1, long3[0].Min.X + 20, lines(11)[0].Max.X, 1 << 20} {
+		drag("down past the table", first, x, b.Max.Y+1, all)
+		drag("up past the table", last, x, b.Min.Y-1, all)
+		drag("down past the document", Place{Block: 3, Placed: true}, x, 1<<20, all)
+	}
+	end := long3[len(long3)-1]
+	drag("right of a short cell, under its text", first, lines(11)[0].Max.X, middle(end), all)
+	// The wider text of the first row shows where that column is.
+	drag("left of the text in a column aligned right", first, lines(2)[0].Min.X+1, middle(long3[0]), strings.TrimSuffix(all, "\thh"))
+	drag("under a short first cell", first, lines(9)[0].Max.X, middle(end), strings.TrimSuffix(all, "\t"+long+"\thh"))
+	drag("in an empty last cell", first, lines(2)[0].Max.X, middle(long1[0]), "aa\tbb\tcccc\ndd\t"+long)
+	drag("in an empty first cell", first, lines(0)[0].Min.X, middle(long2[len(long2)-1]), "aa\tbb\tcccc\ndd\t"+long)
+	// So does a point on text, also where a long word is wider than its column.
+	for _, width := range []int{330, 2*Margin + 40} {
+		l := selectLayout(t, testEngine(t), &Document{Blocks: []Block{table}}, width, LayoutOptions{})
+		outside := 0
+		for i := range l.ops {
+			op := &l.ops[i]
+			if op.run == nil {
+				continue
+			}
+			for x := op.rect.Min.X; x < op.rect.Max.X; x++ {
+				p := image.Pt(x, middle(op.rect))
+				hit, _ := l.TextAt(p)
+				if c, _ := l.caretAt(p); c.para != hit.Para {
+					outside++
+				}
+			}
+		}
+		if outside > 0 {
+			t.Errorf("%d wide: %d points on text are a place in another cell", width, outside)
+		}
+	}
+	// A point on the text of a cell is that text, as before.
+	for _, op := range l.ops {
+		if op.run == nil || op.block != 1 || op.rect != long3[1] {
+			continue
+		}
+		p := mustSelect(t, l, Selection{Anchor: first, Focus: Place{Point: image.Pt(long3[1].Min.X, middle(long3[1]))}}).Places().Focus
+		if p.Block != 1 || p.Para != 10 || p.Rune != op.run.Runes.Offset {
+			t.Errorf("the start of a wrapped line is %+v, want rune %d", p, op.run.Runes.Offset)
+		}
 	}
 }
