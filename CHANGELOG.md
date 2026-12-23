@@ -1,6 +1,6 @@
 # nttypeset CHANGELOG
 
-## Unreleased
+## v0.5.0 - 2026-12-23
 
 - Wrap inline code with the padding of its chips counted, so that a line of them stays in the content width; size table columns for that padding, and keep chips behind their text in centered and right-aligned cells.
 - Draw combining accents over their letters. The rasterizer applied a glyph's offset twice, and a cached accent kept the offset of its first use.
