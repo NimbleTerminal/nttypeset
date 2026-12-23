@@ -71,6 +71,7 @@ type Layout struct {
 	lineHeight     int
 	starts         []int
 	bounds         []image.Rectangle // Around what each laid block drew.
+	grids          map[int]grid      // Of the laid tables, by block.
 	glyphs         int
 	spent          time.Duration
 	e              *Engine

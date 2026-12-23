@@ -11,6 +11,7 @@
 - Add `Block.ColumnAlign` to align the columns of a table that has no `TableFormat`. The goldmark adapter fills it from the table's `:---`, `:---:` and `---:` markers, which it ignored.
 - Keep words whole in the narrow columns of a wide table: a column gets the room for its longest word from the columns that can spare it. Tables that split no words keep their columns.
 - Copy a table the same at every width: cells are parted by a tab and rows by a line break, however their text wraps, and empty cells are counted. Copied code keeps its blank lines.
+- Take a point in a table row for the cell it is in, and one above or below a table for its start or end. Dragging past a table could leave out the last cells of its last row, or the header's first ones.
 - Select right-to-left text in the order it is read. Copying a line of several styles could repeat and reorder its words, and highlighting part of a run drew nothing.
 - Draw right-to-left text of several styles in the order of its paragraph. Each style was ordered on its own, so the words of a Hebrew sentence with a bold one in it ran from left to right.
 - Enforce `Limits.Deadline` inside a block, not only between blocks, and `Limits.Operations` while laying out a plain table.

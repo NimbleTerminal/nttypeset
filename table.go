@@ -250,6 +250,12 @@ func (b *Block) cells() []image.Point {
 	return cells
 }
 
+// grid is where a table is: around its rows, with the left edge of each column.
+type grid struct {
+	rect    image.Rectangle
+	columns []int
+}
+
 // table lays a table's rows from l.y down. It reports false, with nothing
 // laid, for a width with no room for columns.
 func (l *Layout) table(b *Block, size, x, width int) bool {
@@ -260,6 +266,11 @@ func (l *Layout) table(b *Block, size, x, width int) bool {
 	columns := l.columnWidths(b, &style, size, width)
 	if columns == nil {
 		return false
+	}
+	g := grid{rect: image.Rect(x, l.y, x+width, l.y)}
+	for left, i := x, 0; i < len(columns); i++ {
+		g.columns = append(g.columns, left)
+		left += columns[i]
 	}
 	for r, row := range b.Rows {
 		row = row[:min(len(row), len(columns))]
@@ -302,5 +313,10 @@ func (l *Layout) table(b *Block, size, x, width int) bool {
 		}
 		l.y += height
 	}
+	g.rect.Max.Y = l.y
+	if l.grids == nil {
+		l.grids = map[int]grid{}
+	}
+	l.grids[l.next-1] = g
 	return true
 }
