@@ -396,3 +396,19 @@ func TestBuildMarkerLinesKeepTheirQuotes(t *testing.T) {
 		t.Errorf("quotes = %+v, want none", b.Quotes)
 	}
 }
+
+func TestBuildColumnAlignment(t *testing.T) {
+	for source, want := range map[string][]string{
+		"| a | b | c | d |\n| --- | :-- | :-: | --: |\n| 1 | 2 | 3 | 4 |\n": {"", "left", "center", "right"},
+		"| a | b |\n| --- | --: |\n| 1 |\n":                                 {"", "right"},
+		"| a | b |\n| --- | --- |\n| 1 | 2 |\n":                             nil,
+	} {
+		blocks := build(t, source)
+		if len(blocks) != 1 || blocks[0].Kind != nttypeset.KindTable {
+			t.Fatalf("%q: got %+v, want a table", source, blocks)
+		}
+		if got := blocks[0].ColumnAlign; !slices.Equal(got, want) || (got == nil) != (want == nil) {
+			t.Errorf("%q aligns %q, want %q", source, got, want)
+		}
+	}
+}

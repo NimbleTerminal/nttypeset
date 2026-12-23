@@ -139,11 +139,15 @@ type Block struct {
 	Kind     Kind
 	Spans    []Span
 	Rows     [][][]Span // Table: rows of cells of spans; the first row is the header
-	Size     int        // font size in layout pixels; zero is 25, negative or over 1,024 is a *LimitError
-	Indent   int        // layout pixels left of the margin
-	Quotes   []Quote
-	Image    *Image // Kind == KindImage
-	Href     string // Image: the link around it
+	// ColumnAlign aligns the text of a table's columns, header included: "left",
+	// "center" or "right" each, and left for "" or a column past its end. A
+	// table with a Table format goes by the TextAlign of its cells instead.
+	ColumnAlign []string
+	Size        int // font size in layout pixels; zero is 25, negative or over 1,024 is a *LimitError
+	Indent      int // layout pixels left of the margin
+	Quotes      []Quote
+	Image       *Image // Kind == KindImage
+	Href        string // Image: the link around it
 }
 
 // Document is what the layout consumes: blocks in reading order. Lines says

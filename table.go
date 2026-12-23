@@ -32,6 +32,13 @@ func (l *Layout) initTables() error {
 	remaining := l.e.limits.Blocks
 	for _, b := range l.doc.Blocks {
 		if b.Table == nil {
+			if b.Kind == KindTable && len(b.Rows) > 0 {
+				for _, align := range b.ColumnAlign[:min(len(b.ColumnAlign), len(b.Rows[0]))] {
+					if err := validAlign(align); err != nil {
+						return err
+					}
+				}
+			}
 			continue
 		}
 		if b.Kind != KindTable || len(b.Rows) == 0 || len(b.Rows) != len(b.Table.Cells) || len(b.Rows[0]) == 0 {
@@ -53,15 +60,21 @@ func (l *Layout) initTables() error {
 				if err := validSpacing(c.Top.Width, c.Right.Width, c.Bottom.Width, c.Left.Width); err != nil {
 					return err
 				}
-				switch c.TextAlign {
-				case "", "left", "center", "right":
-				default:
-					return fmt.Errorf("nttypeset: unsupported table text alignment %q", c.TextAlign)
+				if err := validAlign(c.TextAlign); err != nil {
+					return err
 				}
 			}
 		}
 	}
 	return nil
+}
+
+func validAlign(align string) error {
+	switch align {
+	case "", "left", "center", "right":
+		return nil
+	}
+	return fmt.Errorf("nttypeset: unsupported table text alignment %q", align)
 }
 
 func (c CellFormat) insets() Insets {
@@ -101,6 +114,7 @@ func (l *Layout) tableOperationBudget(pending int) {
 type tableStyle struct {
 	cells        [][]CellFormat // nil gives every cell the format each
 	each         CellFormat
+	align        []string // the text of each's columns
 	header, rule fillRole // behind the first row, and along the bottom of every row
 }
 
@@ -108,14 +122,18 @@ func (b *Block) tableStyle() tableStyle {
 	if b.Table != nil {
 		return tableStyle{cells: b.Table.Cells}
 	}
-	return tableStyle{each: CellFormat{Padding: Insets{Top: 10, Right: 12, Bottom: 10, Left: 12}}, header: fillHeader, rule: fillBorder}
+	return tableStyle{each: CellFormat{Padding: Insets{Top: 10, Right: 12, Bottom: 10, Left: 12}}, align: b.ColumnAlign, header: fillHeader, rule: fillBorder}
 }
 
-func (s *tableStyle) cell(row, col int) *CellFormat {
-	if s.cells == nil {
-		return &s.each
+func (s *tableStyle) cell(row, col int) CellFormat {
+	if s.cells != nil {
+		return s.cells[row][col]
 	}
-	return &s.cells[row][col]
+	format := s.each
+	if col < len(s.align) {
+		format.TextAlign = s.align[col]
+	}
+	return format
 }
 
 // columnWeights shares a table's width out by the widest cell of each column.

@@ -140,7 +140,7 @@ func (w *walker) walk(n ast.Node, data []byte, indent int) {
 				index++
 			}
 		case *ext.Table:
-			b := nttypeset.Block{Kind: nttypeset.KindTable, Indent: indent}
+			b := nttypeset.Block{Kind: nttypeset.KindTable, Indent: indent, ColumnAlign: columnAlign(v.Alignments)}
 			for row := v.FirstChild(); row != nil; row = row.NextSibling() {
 				var cells [][]nttypeset.Span
 				var style nttypeset.Style
@@ -160,6 +160,21 @@ func (w *walker) walk(n ast.Node, data []byte, indent int) {
 			w.walk(c, data, indent)
 		}
 	}
+}
+
+// columnAlign is the alignment of a table's columns; nil if it gives none.
+func columnAlign(alignments []ext.Alignment) []string {
+	aligns, given := make([]string, len(alignments)), false
+	for i, a := range alignments {
+		switch a {
+		case ext.AlignLeft, ext.AlignCenter, ext.AlignRight:
+			aligns[i], given = a.String(), true
+		}
+	}
+	if !given {
+		return nil
+	}
+	return aligns
 }
 
 // holdsMarker reports whether a list item's marker can begin the item's first

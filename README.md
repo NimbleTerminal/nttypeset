@@ -204,7 +204,8 @@ Set `Block.Table` to a `TableFormat` whose `Cells` exactly matches rectangular
 `Block.Rows`. Each `CellFormat` supplies padding, background, four solid border
 edges, and left/center/right text alignment. A zero format means transparent,
 undecorated cells with no padding; it does not add header fill or row rules.
-Omit `Block.Table` to retain existing table rendering.
+Omit `Block.Table` to retain existing table rendering, where
+`Block.ColumnAlign` aligns the text of each column; Markdown tables set it.
 
 Column widths remain content-weighted and cells align to the row's top. This is
 not a CSS table layout engine: spans, border collapse, vertical alignment, fixed
