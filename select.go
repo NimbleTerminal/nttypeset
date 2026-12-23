@@ -1,10 +1,12 @@
 package nttypeset
 
 import (
+	"cmp"
 	"context"
 	"image"
 	"strings"
 
+	"github.com/go-text/typesetting/di"
 	"golang.org/x/image/math/fixed"
 )
 
@@ -23,10 +25,18 @@ type Selection struct {
 	Anchor, Focus Place
 }
 
-// caret is a place in a layout: a text operation and a rune offset in its run.
-type caret struct{ op, rune int }
+// caret is a place in the laid-out text: a rune of a paragraph of a block. The
+// display list has the runs of a line from left to right, which is not the
+// order to read them in if some run from right to left; carets are in reading
+// order.
+type caret struct{ block, para, rune int }
 
-func (c caret) before(d caret) bool { return c.op < d.op || (c.op == d.op && c.rune < d.rune) }
+func (c caret) before(d caret) bool {
+	return cmp.Or(cmp.Compare(c.block, d.block), cmp.Compare(c.para, d.para), cmp.Compare(c.rune, d.rune)) < 0
+}
+
+// samePara reports whether two text operations draw parts of one paragraph.
+func samePara(a, b *operation) bool { return a.block == b.block && a.para == b.para }
 
 // Selected is a Selection resolved against one Layout: its ends in reading
 // order. It is valid for that layout only, and is drawn by passing it in
@@ -70,9 +80,10 @@ func (s *Selected) Places() Selection {
 	return s.places
 }
 
-// Text returns the selected text in reading order: runs of a line joined, a
-// paragraph's original text across visual wraps, paragraphs of a block by a
-// line break (cells of a table row by a tab), and blocks by a blank line.
+// Text returns the selected text in reading order: a paragraph's original text
+// across styles and visual wraps, paragraphs of a block by a line break each,
+// and blocks by a blank line. The cells of a table row are parted by a tab and
+// its rows by a line break, with empty cells counted, at every width.
 // A nil Selected has no text.
 func (s *Selected) Text() string {
 	if s == nil {
@@ -82,8 +93,7 @@ func (s *Selected) Text() string {
 }
 
 func (l *Layout) placed(p Place, c caret) Place {
-	op := &l.ops[c.op]
-	return Place{Point: p.Point, Block: op.block, Para: op.para, Rune: op.run.Runes.Offset + c.rune, Placed: true}
+	return Place{Point: p.Point, Block: c.block, Para: c.para, Rune: c.rune, Placed: true}
 }
 
 func (l *Layout) place(p Place) (caret, bool) {
@@ -93,21 +103,19 @@ func (l *Layout) place(p Place) (caret, bool) {
 	for l.next <= p.Block && l.next < len(l.doc.Blocks) {
 		l.ensure(l.y + 1)
 	}
-	last := -1
+	from, to, found := 0, 0, false
 	for i := range l.ops {
 		op := &l.ops[i]
 		if op.run == nil || op.gutter || op.block != p.Block || op.para != p.Para {
 			continue
 		}
-		if r := op.run.Runes; p.Rune >= r.Offset && p.Rune < r.Offset+r.Count {
-			return caret{i, p.Rune - r.Offset}, true
+		r := op.run.Runes
+		if !found {
+			from, to, found = r.Offset, r.Offset+r.Count, true
 		}
-		last = i
+		from, to = min(from, r.Offset), max(to, r.Offset+r.Count)
 	}
-	if last < 0 {
-		return caret{}, false
-	}
-	return caret{last, l.ops[last].run.Runes.Count}, true
+	return caret{p.Block, p.Para, max(from, min(to, p.Rune))}, found
 }
 
 // caretAt is the text place nearest a point: on the line the point is on,
@@ -129,41 +137,49 @@ func (l *Layout) caretAt(p image.Point) (caret, bool) {
 		return caret{}, false
 	}
 	line := l.ops[best].rect
-	first, last := best, best
+	onLine := func(op *operation) bool {
+		return op.run != nil && !op.gutter && op.rect.Min.Y == line.Min.Y && op.rect.Max.Y == line.Max.Y
+	}
+	first, before := best, -1
 	for i := range l.ops {
 		op := &l.ops[i]
-		if op.run == nil || op.gutter || op.rect.Min.Y != line.Min.Y || op.rect.Max.Y != line.Max.Y {
+		if !onLine(op) {
 			continue
 		}
 		if op.rect.Min.X <= p.X && p.X < op.rect.Max.X {
-			return caret{i, runRune(op, p.X)}, true
+			return caret{op.block, op.para, op.run.Runes.Offset + runRune(op, p.X)}, true
 		}
 		if op.rect.Min.X < l.ops[first].rect.Min.X {
 			first = i
 		}
-		if op.rect.Max.X > l.ops[last].rect.Max.X {
-			last = i
+		if op.rect.Max.X <= p.X && (before < 0 || op.rect.Max.X > l.ops[before].rect.Max.X) {
+			before = i
 		}
 	}
-	if p.X < l.ops[first].rect.Min.X {
-		return caret{first, 0}, true
+	// Beside its text, a line starts on the left and ends on the right, as
+	// the page reads, also where its runs read from right to left.
+	beside := &l.ops[first]
+	if before >= 0 {
+		beside = &l.ops[before]
 	}
-	if p.X >= l.ops[last].rect.Max.X {
-		return caret{last, l.ops[last].run.Runes.Count}, true
-	}
-	// In a gap between runs on the line: the end of the one before it.
-	gap := first
+	from, to := beside.run.Runes.Offset, beside.run.Runes.Offset+beside.run.Runes.Count
 	for i := range l.ops {
 		op := &l.ops[i]
-		if op.run != nil && !op.gutter && op.rect.Min.Y == line.Min.Y && op.rect.Max.Y == line.Max.Y && op.rect.Max.X <= p.X && op.rect.Max.X > l.ops[gap].rect.Max.X {
-			gap = i
+		if !onLine(op) || !samePara(op, beside) {
+			continue
 		}
+		if before >= 0 && op.rect.Min.X > p.X {
+			// In a gap between runs of the line, as beside a code chip.
+			return caret{beside.block, beside.para, beside.run.Runes.Offset + runRune(beside, beside.rect.Max.X)}, true
+		}
+		from, to = min(from, op.run.Runes.Offset), max(to, op.run.Runes.Offset+op.run.Runes.Count)
 	}
-	return caret{gap, l.ops[gap].run.Runes.Count}, true
+	if before < 0 {
+		return caret{beside.block, beside.para, from}, true
+	}
+	return caret{beside.block, beside.para, to}, true
 }
 
-// runRune is the rune boundary of a run nearest to page x: before the glyph
-// cluster x is in the left half of, after it otherwise.
 // Hit is the text under a page point: a rune of a paragraph of a block, and
 // the whole of that paragraph's text, the same at every width.
 type Hit struct {
@@ -191,26 +207,48 @@ func (l *Layout) TextAt(p image.Point) (Hit, bool) {
 	return Hit{}, false
 }
 
+// rightToLeft reports whether the operation's run reads from right to left:
+// its glyphs are drawn from left to right, the last of the text first.
+func (op *operation) rightToLeft() bool {
+	return op.run.Direction.Progression() == di.TowardTopLeft
+}
+
+// runRune is the rune boundary of a run nearest to page x: on the side of the
+// glyph cluster at x that x is in the half of.
 func runRune(op *operation, x int) int {
 	pos, at := fixed.I(op.rect.Min.X), fixed.I(x)
 	for _, g := range op.run.Glyphs {
 		if at < pos+g.Advance/2 {
-			return max(0, min(op.run.Runes.Count, g.TextIndex()-op.run.Runes.Offset))
+			left := g.TextIndex() - op.run.Runes.Offset
+			if op.rightToLeft() {
+				left += g.RunesCount()
+			}
+			return max(0, min(op.run.Runes.Count, left))
 		}
 		pos += g.Advance
+	}
+	if op.rightToLeft() {
+		return 0
 	}
 	return op.run.Runes.Count
 }
 
-// runX is the page x of a rune boundary of a run: the left edge of the
-// cluster that begins at it, or the run's right edge.
+// runX is the page x of a rune boundary of a run: the edge of the cluster that
+// begins at it, or the edge the run ends at.
 func runX(op *operation, r int) int {
+	start, end := op.rect.Min.X, op.rect.Max.X
+	if op.rightToLeft() {
+		start, end = end, start
+	}
 	if r <= 0 {
-		return op.rect.Min.X
+		return start
+	}
+	if r >= op.run.Runes.Count {
+		return end
 	}
 	pos := fixed.I(op.rect.Min.X)
 	for _, g := range op.run.Glyphs {
-		if g.TextIndex()-op.run.Runes.Offset >= r {
+		if begun := g.TextIndex()-op.run.Runes.Offset < r; begun == op.rightToLeft() {
 			return pos.Floor()
 		}
 		pos += g.Advance
@@ -218,19 +256,31 @@ func runX(op *operation, r int) int {
 	return op.rect.Max.X
 }
 
-// span is the page x range of the selected part of text operation i. A nil
+// runes is the selected part of a text operation, as runes [from, to) counted
+// from its run's start; from is not below to when that is none.
+func (s *Selected) runes(op *operation) (from, to int) {
+	start := caret{op.block, op.para, op.run.Runes.Offset}
+	end := start
+	end.rune += op.run.Runes.Count
+	if start.before(s.start) {
+		start = s.start
+	}
+	if s.end.before(end) {
+		end = s.end
+	}
+	if !start.before(end) {
+		return 0, 0
+	}
+	return start.rune - op.run.Runes.Offset, end.rune - op.run.Runes.Offset
+}
+
+// span is the page x range of the selected part of a text operation. A nil
 // selection, or one of another layout, selects nothing.
-func (s *Selected) span(l *Layout, i int, op *operation) (x0, x1 int, ok bool) {
-	if s == nil || s.layout != l || op.run == nil || op.gutter || i < s.start.op || i > s.end.op {
+func (s *Selected) span(l *Layout, op *operation) (x0, x1 int, ok bool) {
+	if s == nil || s.layout != l || op.run == nil || op.gutter {
 		return 0, 0, false
 	}
-	from, to := 0, op.run.Runes.Count
-	if i == s.start.op {
-		from = s.start.rune
-	}
-	if i == s.end.op {
-		to = s.end.rune
-	}
+	from, to := s.runes(op)
 	return runSpan(op, from, to)
 }
 
@@ -240,54 +290,62 @@ func runSpan(op *operation, from, to int) (x0, x1 int, ok bool) {
 	if from >= to {
 		return 0, 0, false
 	}
-	x0, x1 = op.rect.Min.X, op.rect.Max.X
-	if from > 0 {
-		x0 = runX(op, from)
-	}
-	if to < op.run.Runes.Count {
-		x1 = runX(op, to)
-	}
-	return x0, x1, true
+	x0, x1 = runX(op, from), runX(op, to)
+	return min(x0, x1), max(x0, x1), true
 }
 
 // selected is the selection's text in reading order.
 func (l *Layout) selected(s *Selected) string {
-	var b strings.Builder
-	var prev *operation
-	prevEnd := 0
-	for i := s.start.op; i <= s.end.op && i < len(l.ops); i++ {
+	// The selected runes of a paragraph, from all its operations. Wrapping may
+	// omit whitespace from the runs; between two of them it is recovered.
+	type part struct {
+		op       *operation
+		from, to int
+	}
+	var parts []part
+	for i := range l.ops {
 		op := &l.ops[i]
 		if op.run == nil || op.gutter {
 			continue
 		}
-		from, to := 0, op.run.Runes.Count
-		if i == s.start.op {
-			from = s.start.rune
-		}
-		if i == s.end.op {
-			to = s.end.rune
-		}
+		from, to := s.runes(op)
 		if from >= to {
 			continue
 		}
-		text := string(op.text[op.run.Runes.Offset+from : op.run.Runes.Offset+to])
-		if prev != nil {
-			switch {
-			case op.block != prev.block:
-				b.WriteString("\n\n")
-			case op.para != prev.para && op.rect.Min.Y == prev.rect.Min.Y:
-				b.WriteByte('\t')
-			case op.para != prev.para:
-				b.WriteByte('\n')
-			case op.run.Runes.Offset+from > prevEnd:
-				// Wrapping may omit whitespace from the drawing runs. Recover
-				// it from logical text; a break inside a token adds nothing.
-				b.WriteString(string(op.text[prevEnd : op.run.Runes.Offset+from]))
-			}
+		from, to = op.run.Runes.Offset+from, op.run.Runes.Offset+to
+		if n := len(parts); n > 0 && samePara(parts[n-1].op, op) {
+			parts[n-1].from, parts[n-1].to = min(parts[n-1].from, from), max(parts[n-1].to, to)
+			continue
 		}
-		b.WriteString(text)
-		prev = op
-		prevEnd = op.run.Runes.Offset + to
+		parts = append(parts, part{op, from, to})
+	}
+	var b strings.Builder
+	var cells []image.Point
+	for i, p := range parts {
+		switch {
+		case i == 0:
+		case p.op.block != parts[i-1].op.block:
+			cells = nil
+			b.WriteString("\n\n")
+		default:
+			// Paragraphs without text have no operations, but count.
+			prev, lines, tabs := parts[i-1].op, 0, 0
+			if block := &l.doc.Blocks[p.op.block]; block.Kind == KindTable {
+				if cells == nil {
+					cells = block.cells()
+				}
+				a, c := cells[prev.para], cells[p.op.para]
+				lines, tabs = c.Y-a.Y, c.X-a.X
+				if lines > 0 {
+					tabs = c.X
+				}
+			}
+			if lines == 0 && tabs == 0 {
+				lines = p.op.para - prev.para
+			}
+			b.WriteString(strings.Repeat("\n", lines) + strings.Repeat("\t", tabs))
+		}
+		b.WriteString(string(p.op.text[p.from:p.to]))
 	}
 	return b.String()
 }

@@ -132,7 +132,7 @@ func (l *Layout) rasterTo(v View, w, h int, opts RasterOptions) *image.RGBA {
 					draw.Draw(out, hr, image.NewUniform(p.mark()), image.Point{}, draw.Src)
 				}
 			}
-			if x0, x1, ok := opts.Selection.span(l, i, op); ok {
+			if x0, x1, ok := opts.Selection.span(l, op); ok {
 				hr := image.Rect(int(math.Round(float64(x0-v.Left)*scale)), r.Min.Y, int(math.Round(float64(x1-v.Left)*scale)), r.Max.Y)
 				draw.Draw(out, hr, image.NewUniform(p.Selection), image.Point{}, draw.Src)
 			}
