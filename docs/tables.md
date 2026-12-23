@@ -29,10 +29,15 @@ A nonnil `TableFormat` opts into explicit cell styles:
 - Keep the document and format slices immutable for the lifetime of a layout.
   Engine/layout serialization and cancellation rules are unchanged.
 
-Columns remain content-weighted. This model does not implement CSS column sizing,
-cell spans, border collapse, cell spacing, vertical alignment, bidi-aware logical
-alignment or percentage dimensions. A host must not claim CSS table conformance
-merely because properties can be stored in these fields.
+Columns remain content-weighted, for every table. Where a column's share would
+split its longest word, it gets the room for that word from the other columns.
+A word over half the table wide claims only an equal part of the width, and if
+the words of all columns do not fit, the shares stay as weighted.
+
+This model does not implement CSS column sizing, cell spans, border collapse,
+cell spacing, vertical alignment, bidi-aware logical alignment or percentage
+dimensions. A host must not claim CSS table conformance merely because
+properties can be stored in these fields.
 
 Tests use calculated reference coordinates for fill/border painting and explicit
 alignment invariants, not regenerated screenshots. They check legacy rendering,

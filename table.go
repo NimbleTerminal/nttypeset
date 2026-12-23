@@ -1,10 +1,12 @@
 package nttypeset
 
 import (
+	"cmp"
 	"fmt"
 	"image"
 	"image/color"
 	"math/bits"
+	"slices"
 
 	"golang.org/x/image/math/fixed"
 )
@@ -136,14 +138,21 @@ func (s *tableStyle) cell(row, col int) CellFormat {
 	return format
 }
 
-// columnWeights shares a table's width out by the widest cell of each column.
-// The first row says how many columns there are; without a TableFormat, other
-// rows may have fewer cells, and any more are left out.
-func (l *Layout) columnWeights(b *Block, style *tableStyle, size, width int) (weights []int, sum uint64) {
-	weights = make([]int, len(b.Rows[0]))
+// columnWidths shares a table's width out by the widest cell of each column,
+// and nil if there is no room for columns. The first row says how many there
+// are; without a TableFormat, other rows may have fewer cells, and any more
+// are left out.
+//
+// A column whose share is narrower than its longest word gets the room for
+// that word, from the columns that can spare it. A word over half the table
+// wide is likely to break in any case, and has a claim to no more than an
+// equal part. If the words of all columns do not fit, none gets more than its
+// share.
+func (l *Layout) columnWidths(b *Block, style *tableStyle, size, width int) []int {
+	columns := make([]column, len(b.Rows[0]))
 	for r, row := range b.Rows {
 		l.e.check()
-		for i, cell := range row[:min(len(row), len(weights))] {
+		for i, cell := range row[:min(len(row), len(columns))] {
 			s := l.e.shape(cell, size)
 			var advance fixed.Int26_6
 			for _, run := range s.runs {
@@ -156,13 +165,75 @@ func (l *Layout) columnWeights(b *Block, style *tableStyle, size, width int) (we
 				}
 			}
 			inset := style.cell(r, i).insets()
-			weights[i] = max(weights[i], min(width/2, max(80, advance.Ceil()+chipRoom(s, size)+inset.Left+inset.Right)))
+			c := &columns[i]
+			c.weight = max(c.weight, min(width/2, max(80, advance.Ceil()+chipRoom(s, size)+inset.Left+inset.Right)))
+			for _, line := range splitParagraphs(cell) {
+				word := l.e.shape(line, size).longestWord(size) + inset.Left + inset.Right
+				if word > width/2 {
+					word = width / len(columns)
+				}
+				c.word = max(c.word, word)
+			}
 		}
 	}
-	for _, w := range weights {
-		sum += uint64(w)
+	return shareWidth(columns, width)
+}
+
+// column is what a table's column asks for: a share of the width by weight,
+// and room for its longest word.
+type column struct{ weight, word int }
+
+func shareWidth(columns []column, width int) []int {
+	var sum uint64
+	words := 0
+	for _, c := range columns {
+		sum += uint64(c.weight)
+		words = min(width+1, words+c.word) // Past the width, how far does not matter.
 	}
-	return weights, sum
+	if sum == 0 {
+		return nil
+	}
+	widths := make([]int, len(columns))
+	rest := width
+	// Avoid overflow on 32-bit hosts and very wide logical layouts.
+	share := func(c column) int {
+		hi, lo := bits.Mul64(uint64(rest), uint64(c.weight))
+		w, _ := bits.Div64(hi, lo, sum)
+		return int(w)
+	}
+	if words <= width {
+		// The column shortest of room for its weight comes first. Room given
+		// to it narrows the other shares, so the next is held to what is left.
+		// Once one has room enough, so do all after it.
+		order := make([]int, len(columns))
+		for i := range order {
+			order[i] = i
+		}
+		slices.SortStableFunc(order, func(i, j int) int {
+			a, b := columns[i], columns[j]
+			return cmp.Compare(float64(b.word)*float64(a.weight), float64(a.word)*float64(b.weight))
+		})
+		for _, i := range order {
+			c := columns[i]
+			if share(c) >= c.word {
+				break
+			}
+			widths[i] = c.word
+			rest -= c.word
+			sum -= uint64(c.weight)
+		}
+	}
+	used := 0
+	for i, c := range columns {
+		if widths[i] == 0 {
+			widths[i] = share(c)
+		}
+		if i == len(columns)-1 {
+			widths[i] = width - used
+		}
+		used += widths[i]
+	}
+	return widths
 }
 
 // table lays a table's rows from l.y down. It reports false, with nothing
@@ -172,34 +243,26 @@ func (l *Layout) table(b *Block, size, x, width int) bool {
 		return true
 	}
 	style := b.tableStyle()
-	weights, sum := l.columnWeights(b, &style, size, width)
-	if sum == 0 {
+	columns := l.columnWidths(b, &style, size, width)
+	if columns == nil {
 		return false
 	}
 	for r, row := range b.Rows {
-		row = row[:min(len(row), len(weights))]
+		row = row[:min(len(row), len(columns))]
+		widths := columns[:len(row)]
 		var ops []operation
-		widths := make([]int, len(row))
 		xx, height := x, 0
 		for i, cell := range row {
 			l.e.check()
 			format := style.cell(r, i)
 			inset := format.insets()
-			// Avoid overflow on 32-bit hosts and very wide logical layouts.
-			hi, lo := bits.Mul64(uint64(width), uint64(weights[i]))
-			share, _ := bits.Div64(hi, lo, sum)
-			w := int(share)
-			if i == len(weights)-1 {
-				w = x + width - xx
-			}
-			widths[i] = w
-			contentWidth := max(1, w-inset.Left-inset.Right)
+			contentWidth := max(1, widths[i]-inset.Left-inset.Right)
 			cellOps, h := l.text(cell, size, xx+inset.Left, l.y+inset.Top, contentWidth)
 			alignCell(cellOps, xx+inset.Left, contentWidth, format.TextAlign)
 			l.tableOperationBudget(len(ops) + len(cellOps))
 			ops = append(ops, cellOps...)
 			height = max(height, h+inset.Top+inset.Bottom)
-			xx += w
+			xx += widths[i]
 		}
 		if l.y+height+Margin > l.e.limits.Height {
 			panic(&LimitError{What: "typeset table exceeds layout height", Limit: int64(l.e.limits.Height)})

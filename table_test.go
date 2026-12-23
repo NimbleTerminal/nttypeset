@@ -5,6 +5,7 @@ import (
 	"errors"
 	"image"
 	"image/color"
+	"slices"
 	"strings"
 	"testing"
 
@@ -422,6 +423,175 @@ func TestColumnAlignmentValidation(t *testing.T) {
 	} {
 		if _, err := testEngine(t).Layout(&Document{Blocks: []Block{tc.block}}, 300, LayoutOptions{}); (err == nil) != tc.ok {
 			t.Errorf("%s: error %v", tc.name, err)
+		}
+	}
+}
+
+// splitWords lists the words that a line of a cell begins inside of.
+func splitWords(l *Layout) []string {
+	var split []string
+	for _, op := range l.ops {
+		if op.run == nil || op.run.Runes.Offset == 0 {
+			continue
+		}
+		if before := op.text[op.run.Runes.Offset-1]; before != ' ' {
+			split = append(split, string(op.text))
+		}
+	}
+	return split
+}
+
+// columnEdges is where the columns of a table's first row begin, from its
+// left-aligned text.
+func columnEdges(l *Layout, padding int) []int {
+	var edges []int
+	for _, op := range l.ops {
+		if op.run != nil && op.run.Runes.Offset == 0 && op.rect.Min.Y < l.starts[0]+20 {
+			edges = append(edges, op.rect.Min.X-Margin-padding)
+		}
+	}
+	return edges
+}
+
+func layTable(t *testing.T, width int, table *TableFormat, rows ...[]string) *Layout {
+	t.Helper()
+	b := Block{Kind: KindTable, Table: table}
+	for _, row := range rows {
+		var cells [][]Span
+		for _, cell := range row {
+			style := Style(0)
+			if code, ok := strings.CutPrefix(cell, "`"); ok {
+				cell, style = code, Mono|Code
+			}
+			cells = append(cells, []Span{{Text: cell, Style: style}})
+		}
+		b.Rows = append(b.Rows, cells)
+	}
+	l := mustLayout(t, testEngine(t), &Document{Blocks: []Block{b}}, width+2*Margin, LayoutOptions{})
+	if err := l.Complete(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	return l
+}
+
+func TestTableColumnsHoldTheirWords(t *testing.T) {
+	prose := strings.Repeat("many words that wrap over some lines ", 4)
+	rows := [][]string{
+		{"Default", "Left", "Center", "Right"},
+		{"apples", prose, prose, "1,204.75"},
+		{"`quinces", "gold", prose, "$4.50"},
+	}
+	padding := CellFormat{Padding: Insets{Top: 10, Right: 12, Bottom: 10, Left: 12}}
+	explicit := &TableFormat{Cells: [][]CellFormat{
+		{padding, padding, padding, padding}, {padding, padding, padding, padding}, {padding, padding, padding, padding},
+	}}
+	for name, table := range map[string]*TableFormat{"default": nil, "explicit": explicit} {
+		for _, width := range []int{700, 620, 560, 520} {
+			l := layTable(t, width, table, rows...)
+			if split := splitWords(l); len(split) > 0 {
+				t.Errorf("%s table %d wide splits words of %q", name, width, split)
+			}
+			for _, op := range l.ops {
+				if op.rect.Max.X > Margin+width {
+					t.Errorf("%s table %d wide reaches %d", name, width, op.rect.Max.X-Margin)
+				}
+			}
+		}
+	}
+}
+
+func TestTableColumnsHoldTheWordsOfEveryLine(t *testing.T) {
+	prose := strings.Repeat("many words that wrap over some lines ", 4)
+	for _, cell := range []string{"a\nstrawberries", "a\r\nb\u2029strawberries", "strawberries\na"} {
+		if split := splitWords(layTable(t, 600, nil, []string{cell, prose, prose})); len(split) > 0 {
+			t.Errorf("%q: splits words of %q", cell, split)
+		}
+	}
+}
+
+// Columns whose words all fit their share keep it, though the table is too
+// wide for the page. Three cells over half a table wide weigh the same.
+func TestTableColumnsThatFitKeepTheirShare(t *testing.T) {
+	prose := strings.Repeat("short words only here ", 20)
+	l := layTable(t, 600, nil, []string{prose, prose, prose})
+	if got, want := columnEdges(l, 12), []int{0, 200, 400}; !slices.Equal(got, want) {
+		t.Errorf("columns at %v, want %v", got, want)
+	}
+}
+
+// A word over half the table wide breaks in any case: it takes no room from
+// the words that can be kept whole, and is left a fair share.
+func TestTableWithAnEndlessWord(t *testing.T) {
+	prose := strings.Repeat("many words that wrap over some lines ", 8)
+	endless := strings.Repeat("0123456789abcdef", 12)
+	l := layTable(t, 600, nil, []string{"apples", endless, prose, "1,204.75"})
+	for _, text := range splitWords(l) {
+		if text != endless {
+			t.Errorf("splits %q", text)
+		}
+	}
+	edges := columnEdges(l, 12)
+	if len(edges) != 4 {
+		t.Fatalf("columns at %v, want 4", edges)
+	}
+	if got := edges[2] - edges[1]; got < 600/4 {
+		t.Errorf("the endless word has %d pixels, want at least a fourth of 600", got)
+	}
+	if got := edges[3] - edges[2]; got < 600/4 {
+		t.Errorf("the prose beside it has %d pixels, want at least a fourth of 600", got)
+	}
+}
+
+// With no room for every column's words, shares stay in proportion to the
+// weights: a cell's text and padding, and at least 80.
+func TestTableTooNarrowForItsWords(t *testing.T) {
+	const width, word = 300, "elephants"
+	var advance fixed.Int26_6
+	for _, run := range testEngine(t).shape([]Span{{Text: word}}, 25).runs {
+		advance += run.Advance
+	}
+	weight := advance.Ceil() + 24
+	if weight > width/2 || 3*weight < width {
+		t.Fatalf("a cell of %d pixels does not test three that cannot fit in %d", weight, width)
+	}
+	share := width * weight / (3*weight + 80)
+	l := layTable(t, width, nil, []string{word, word, "a", word})
+	small := width * 80 / (3*weight + 80)
+	if got, want := columnEdges(l, 12), []int{0, share, 2 * share, 2*share + small}; !slices.Equal(got, want) {
+		t.Errorf("columns at %v, want %v", got, want)
+	}
+}
+
+func TestLongestWord(t *testing.T) {
+	e := testEngine(t)
+	alone := func(word string) int {
+		var advance fixed.Int26_6
+		for _, run := range e.shape([]Span{{Text: word}}, 25).runs {
+			advance += run.Advance
+		}
+		return advance.Ceil()
+	}
+	plain := func(text string) []Span { return []Span{{Text: text}} }
+	pad := 2 * chipPad(25)
+	for _, tc := range []struct {
+		name  string
+		spans []Span
+		want  int
+	}{
+		{"none", nil, 0},
+		{"spaces", plain("   "), 0},
+		{"between spaces", plain("an elephant in it"), alone("elephant")},
+		{"before spaces", plain("elephant   "), alone("elephant")},
+		{"hyphenated", plain("elephant-high"), alone("elephant-")},
+		{"amount", plain("a $1,204.75 b"), alone("$1,204.75")},
+		{"over spans", []Span{{Text: "an ele"}, {Text: "phant it"}}, alone("ele") + alone("phant")},
+		{"chip", []Span{{Text: "an "}, {Text: "elephant", Style: Code}}, alone("elephant") + pad},
+		{"chip of words", []Span{{Text: "an elephant", Style: Code}}, alone("elephant") + pad},
+	} {
+		got := e.shape(tc.spans, 25).longestWord(25)
+		// Two runs can round up once together where they did twice alone.
+		if got != tc.want && (tc.name != "over spans" || got != tc.want-1) {
+			t.Errorf("%s: longest word %d wide, want %d", tc.name, got, tc.want)
 		}
 	}
 }

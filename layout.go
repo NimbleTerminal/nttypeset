@@ -14,9 +14,11 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/alecthomas/chroma/v2"
 	"github.com/go-text/typesetting/di"
+	"github.com/go-text/typesetting/segmenter"
 	"github.com/go-text/typesetting/shaping"
 	"golang.org/x/image/math/fixed"
 )
@@ -274,12 +276,10 @@ var paragraphSeparators = strings.NewReplacer(
 	"\u0085", "\n", "\u2028", "\n", "\u2029", "\n",
 )
 
-func (l *Layout) text(spans []Span, size, x, y, width int) ([]operation, int) {
-	// go-text wraps one paragraph at a time. Preserve explicit line breaks,
-	// including empty code lines, rather than feeding paragraph separators to it.
-	if len(spans) > l.e.limits.Runs {
-		panic(&LimitError{What: fmt.Sprintf("typeset block exceeds %s style runs", groupDigits(l.e.limits.Runs)), Limit: int64(l.e.limits.Runs)})
-	}
+// splitParagraphs splits spans at their line breaks, empty lines included.
+// Without one, it is the spans as one paragraph. go-text shapes and wraps one
+// paragraph at a time, and drops what follows a separator.
+func splitParagraphs(spans []Span) [][]Span {
 	var paragraphs [][]Span
 	current := []Span{}
 	previousCR := false
@@ -300,8 +300,14 @@ func (l *Layout) text(spans []Span, size, x, y, width int) ([]operation, int) {
 			current = append(current, Span{Text: part, Token: sp.Token, Style: sp.Style, Ink: sp.Ink, Role: sp.Role, Href: sp.Href})
 		}
 	}
-	if len(paragraphs) > 0 {
-		paragraphs = append(paragraphs, current)
+	return append(paragraphs, current)
+}
+
+func (l *Layout) text(spans []Span, size, x, y, width int) ([]operation, int) {
+	if len(spans) > l.e.limits.Runs {
+		panic(&LimitError{What: fmt.Sprintf("typeset block exceeds %s style runs", groupDigits(l.e.limits.Runs)), Limit: int64(l.e.limits.Runs)})
+	}
+	if paragraphs := splitParagraphs(spans); len(paragraphs) > 1 {
 		var ops []operation
 		start := y
 		for _, p := range paragraphs {
@@ -422,12 +428,17 @@ func chipRoom(s *shaped, size int) int {
 	return room
 }
 
-// chipAdvances is the advance of each rune of a paragraph with code chips, a
-// cluster's at its first rune; nil for a paragraph without any.
+// chipAdvances is the advances of a paragraph with code chips; nil for a
+// paragraph without any.
 func chipAdvances(s *shaped) []fixed.Int26_6 {
 	if !slices.ContainsFunc(s.styles, func(style Style) bool { return style&Code != 0 }) {
 		return nil
 	}
+	return s.advances()
+}
+
+// advances is the advance of each rune, a cluster's at its first rune.
+func (s *shaped) advances() []fixed.Int26_6 {
 	advances := make([]fixed.Int26_6, len(s.text))
 	for _, run := range s.runs {
 		for _, g := range run.Glyphs {
@@ -435,6 +446,30 @@ func chipAdvances(s *shaped) []fixed.Int26_6 {
 		}
 	}
 	return advances
+}
+
+// longestWord is the width in pixels of the widest stretch that wrapping does
+// not break if it has the room, with its chips padded and without the space
+// after it. The text is one paragraph; see splitParagraphs.
+func (s *shaped) longestWord(size int) int {
+	advances, longest := s.advances(), 0
+	var words segmenter.Segmenter
+	words.Init(s.text)
+	for it := words.LineIterator(); it.Next(); {
+		from, end := it.Line().Offset, it.Line().Offset+len(it.Line().Text)
+		for end > from && unicode.IsSpace(s.text[end-1]) {
+			end--
+		}
+		room, advance := 0, fixed.Int26_6(0)
+		for i := from; i < end; i++ {
+			if s.chipStarts(i, from) {
+				room += 2 * chipPad(size)
+			}
+			advance += advances[i]
+		}
+		longest = max(longest, room+advance.Ceil())
+	}
+	return longest
 }
 
 // chipLimit is the width to wrap the line that begins at rune from to, so that
