@@ -332,3 +332,96 @@ func TestDefaultTableTakesUnevenRows(t *testing.T) {
 		t.Errorf("%d row rules, want one under each of 4 rows", rules)
 	}
 }
+
+func TestDefaultTableColumnAlignment(t *testing.T) {
+	one := func(s string) []Span { return []Span{{Text: s}} }
+	rows := [][][]Span{
+		{one("h0"), one("h1"), one("h2"), one("h3")},
+		{one("a"), one("b"), one("c"), one("d")},
+		{one("e"), one("b\nbb"), one("cc\nc")},
+	}
+	lay := func(b Block) *Layout {
+		b.Kind, b.Rows = KindTable, rows
+		l := mustLayout(t, testEngine(t), &Document{Blocks: []Block{b}}, 800+2*Margin, LayoutOptions{})
+		if err := l.Complete(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		return l
+	}
+	// Short cells make four columns of 200 pixels, with 12 of padding each side.
+	check := func(name string, l *Layout, aligns ...string) {
+		texts := 0
+		for _, op := range l.ops {
+			if op.run == nil {
+				continue
+			}
+			texts++
+			column := (op.rect.Min.X - Margin) / 200
+			before := op.rect.Min.X - (Margin + 200*column + 12)
+			after := Margin + 200*(column+1) - 12 - op.rect.Max.X
+			ok := before == 0
+			switch aligns[column] {
+			case "center":
+				ok = before > 0 && (after == before || after == before+1)
+			case "right":
+				ok = after == 0
+			}
+			if !ok {
+				t.Errorf("%s: %q in column %d has %d pixels before it and %d after, want it %s", name, string(op.text), column, before, after, aligns[column])
+			}
+		}
+		if texts != 13 {
+			t.Errorf("%s: %d lines of text, want 13", name, texts)
+		}
+	}
+	plain := lay(Block{})
+	check("none", plain, "left", "left", "left", "left")
+	all := lay(Block{ColumnAlign: []string{"", "center", "right", "left"}})
+	check("all", all, "left", "center", "right", "left")
+	check("some", lay(Block{ColumnAlign: []string{"right"}}), "right", "left", "left", "left")
+	check("too many", lay(Block{ColumnAlign: []string{"", "", "", "right", "center"}}), "left", "left", "left", "right")
+
+	// Only text moves: the header fill and the rules stay.
+	if len(all.ops) != len(plain.ops) || all.y != plain.y {
+		t.Fatalf("alignment changed the table: %d operations and extent %d, from %d and %d", len(all.ops), all.y, len(plain.ops), plain.y)
+	}
+	for i, op := range all.ops {
+		if op.run == nil && op.rect != plain.ops[i].rect {
+			t.Errorf("fill %d moved from %v to %v", i, plain.ops[i].rect, op.rect)
+		}
+	}
+
+	cells := make([][]CellFormat, 3)
+	for i := range cells {
+		cells[i] = []CellFormat{{TextAlign: "center"}}
+	}
+	one1 := [][][]Span{{one("a")}, {one("b")}, {one("c")}}
+	styled := &Document{Blocks: []Block{{Kind: KindTable, Rows: one1, Table: &TableFormat{Cells: cells}, ColumnAlign: []string{"right"}}}}
+	l := mustLayout(t, testEngine(t), styled, 200+2*Margin, LayoutOptions{})
+	if err := l.Complete(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	for _, op := range l.ops {
+		if before, after := op.rect.Min.X-Margin, Margin+200-op.rect.Max.X; after != before && after != before+1 {
+			t.Errorf("a cell's own alignment lost to its column's: %d pixels before and %d after", before, after)
+		}
+	}
+}
+
+func TestColumnAlignmentValidation(t *testing.T) {
+	rows := [][][]Span{{{{Text: "a"}}}}
+	for _, tc := range []struct {
+		name  string
+		block Block
+		ok    bool
+	}{
+		{"unknown", Block{Kind: KindTable, Rows: rows, ColumnAlign: []string{"justify"}}, false},
+		{"unknown past the columns", Block{Kind: KindTable, Rows: rows, ColumnAlign: []string{"left", "justify"}}, true},
+		{"no rows", Block{Kind: KindTable, ColumnAlign: []string{"left"}}, true},
+		{"not a table", Block{Kind: KindParagraph, ColumnAlign: []string{"justify"}}, true},
+	} {
+		if _, err := testEngine(t).Layout(&Document{Blocks: []Block{tc.block}}, 300, LayoutOptions{}); (err == nil) != tc.ok {
+			t.Errorf("%s: error %v", tc.name, err)
+		}
+	}
+}

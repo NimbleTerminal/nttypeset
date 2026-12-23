@@ -2,7 +2,12 @@
 
 `Block.Table == nil` preserves existing content-weighted table layout: 12px
 horizontal and 10px vertical cell insets, first-row palette fill and row rules.
-Existing Markdown and other callers do not need to change.
+Existing callers do not need to change. `Block.ColumnAlign` aligns the text of
+such a table by column, header included: `"left"`, `"center"` or `"right"`, with
+left for `""` and for columns past its end. An unknown value for a column is an
+error from `Layout`. The goldmark adapter sets it from a Markdown table's
+delimiter row. A table with a `TableFormat` ignores it, and goes by each cell's
+`TextAlign`.
 
 A nonnil `TableFormat` opts into explicit cell styles:
 
