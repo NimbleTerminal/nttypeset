@@ -73,8 +73,8 @@ their installation directories trusted; file permission checks are not binary
 signatures or protection against a compromised same-user account.
 
 Read the pinned upstream policies for the detailed OS and wire contracts:
-[ntconfine](https://github.com/NimbleTerminal/ntconfine/blob/v0.1.1/SECURITY.md)
-and [ntmediabox](https://github.com/NimbleTerminal/ntmediabox/blob/v0.1.0/SECURITY.md).
+[ntconfine](https://github.com/NimbleTerminal/ntconfine/blob/v0.4.0/SECURITY.md)
+and [ntmediabox](https://github.com/NimbleTerminal/ntmediabox/blob/v0.3.0/SECURITY.md).
 
 ## Request and response validation
 

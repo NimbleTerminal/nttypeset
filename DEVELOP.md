@@ -72,7 +72,7 @@ output needs that check before release.
 The core depends on go-text typesetting v0.3.5, NimbleMarkets/oksvg v0.1.7,
 rasterx, chroma v2.27.0, and x/image v0.49.0 (with shaped-run outline, bitmap,
 and SVG glyph rendering in `raster` adapted from `go-text/render` v0.2.1).
-The worker API also depends on ntmediabox v0.1.0 and its ntconfine dependencies.
+The worker API also depends on ntmediabox v0.3.0 and its ntconfine dependencies.
 goldmark appears only in the `goldmark` subpackage. It never depends on
 ntpicture, Bubble Tea, ntfonts, or gloss. Programs that want the embedded faces
 import ntfonts themselves and pass `ntfonts.Embedded` to `WithFonts`. The
