@@ -207,10 +207,11 @@ undecorated cells with no padding; it does not add header fill or row rules.
 Omit `Block.Table` to retain existing table rendering, where
 `Block.ColumnAlign` aligns the text of each column; Markdown tables set it.
 
-Column widths remain content-weighted and cells align to the row's top. This is
-not a CSS table layout engine: spans, border collapse, vertical alignment, fixed
-column widths and percentage sizing are not supported. All style values are
-bounded; styled cells share the document's `Limits.Blocks` budget. The existing
+Column widths remain content-weighted, with room for each column's longest word
+where there is enough, and cells align to the row's top. This is not a CSS table
+layout engine: spans, border collapse, vertical alignment, fixed column widths
+and percentage sizing are not supported. All style values are bounded; styled
+cells share the document's `Limits.Blocks` budget. The existing
 operation, glyph, height and deadline limits still apply. See
 [the cell-style contract](docs/tables.md).
 

@@ -9,6 +9,7 @@
 - Keep scaled images in a cache of at most `Limits.ImageCache` bytes, 32 MiB by default, instead of scaling them for every raster. An `Image.Still`'s pixels must not change while a `Layout` shows it.
 - goldmark: Break lines at `<br>`, keep list numbers that start at 0, show the markers of empty list items and of items that begin with an image, table, rule or code, and indent rules in quotes and lists.
 - Add `Block.ColumnAlign` to align the columns of a table that has no `TableFormat`. The goldmark adapter fills it from the table's `:---`, `:---:` and `---:` markers, which it ignored.
+- Keep words whole in the narrow columns of a wide table: a column gets the room for its longest word from the columns that can spare it. Tables that split no words keep their columns.
 - Enforce `Limits.Deadline` inside a block, not only between blocks, and `Limits.Operations` while laying out a plain table.
 - Bound a raster's glyph tiles by the picture: a glyph or bitmap/SVG run larger than the picture is rendered only where the picture is. Edges of glyphs over about 170 pixels per em can differ from v0.4.0: by 1 of 255 levels at 275 pixels per em, 10 at 875 and about 50 at 4,000.
 - Keep a formatted table's background inside its block when the page is too narrow for columns. It was painted over the block before.
