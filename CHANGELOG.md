@@ -12,6 +12,7 @@
 - Keep words whole in the narrow columns of a wide table: a column gets the room for its longest word from the columns that can spare it. Tables that split no words keep their columns.
 - Copy a table the same at every width: cells are parted by a tab and rows by a line break, however their text wraps, and empty cells are counted. Copied code keeps its blank lines.
 - Select right-to-left text in the order it is read. Copying a line of several styles could repeat and reorder its words, and highlighting part of a run drew nothing.
+- Draw right-to-left text of several styles in the order of its paragraph. Each style was ordered on its own, so the words of a Hebrew sentence with a bold one in it ran from left to right.
 - Enforce `Limits.Deadline` inside a block, not only between blocks, and `Limits.Operations` while laying out a plain table.
 - Bound a raster's glyph tiles by the picture: a glyph or bitmap/SVG run larger than the picture is rendered only where the picture is. Edges of glyphs over about 170 pixels per em can differ from v0.4.0: by 1 of 255 levels at 275 pixels per em, 10 at 875 and about 50 at 4,000.
 - Keep a formatted table's background inside its block when the page is too narrow for columns. It was painted over the block before.
