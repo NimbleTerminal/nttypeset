@@ -63,21 +63,26 @@ func (e *Engine) shape(spans []Span, size int) *shaped {
 			s.roles = append(s.roles, sp.Role)
 		}
 	}
+	stretches := []stretch{{len(s.text), di.DirectionLTR}}
+	if len(spans) > 1 {
+		stretches = e.directions(s.text)
+	}
 	offset := 0
 	for _, sp := range spans {
 		end := offset + utf8.RuneCountInString(sp.Text)
-		if end == offset {
-			continue
+		for offset < end {
+			in := shaping.Input{
+				Text: s.text, RunStart: offset, RunEnd: min(end, stretches[0].end),
+				Direction: stretches[0].direction, Face: e.faces.faces[sp.Style&7],
+				FontFeatures: noLigatures, Size: fixed.I(size),
+			}
+			for _, run := range joinAccents(e.segmenter.Split(in, fallbackMap{e.faces, sp.Style})) {
+				s.runs = append(s.runs, e.shapeRun(run))
+			}
+			if offset = in.RunEnd; offset == stretches[0].end {
+				stretches = stretches[1:]
+			}
 		}
-		in := shaping.Input{
-			Text: s.text, RunStart: offset, RunEnd: end,
-			Direction: di.DirectionLTR, Face: e.faces.faces[sp.Style&7],
-			FontFeatures: noLigatures, Size: fixed.I(size),
-		}
-		for _, run := range joinAccents(e.segmenter.Split(in, fallbackMap{e.faces, sp.Style})) {
-			s.runs = append(s.runs, e.shapeRun(run))
-		}
-		offset = end
 	}
 	// The cache is bounded by an estimate of its size: each entry, run, rune and
 	// glyph with its share of the slices and the map. Eviction is simple: when
@@ -96,6 +101,51 @@ func (e *Engine) shape(spans []Span, size int) *shaped {
 	}
 	return s
 }
+
+// stretch is the text up to rune end, from the end of the stretch before it,
+// that reads in one direction.
+type stretch struct {
+	end       int
+	direction di.Direction
+}
+
+// directions splits a paragraph where its direction changes. That takes the
+// whole paragraph: a space reads from right to left between two Hebrew words,
+// and from left to right on its own, as a span can have it.
+func (e *Engine) directions(text []rune) []stretch {
+	all := []stretch{{len(text), di.DirectionLTR}}
+	if !slices.ContainsFunc(text, turnsText) {
+		return all
+	}
+	out := all[:0]
+	for _, run := range e.segmenter.Split(shaping.Input{Text: text, RunEnd: len(text), Direction: di.DirectionLTR}, noFaces{}) {
+		if n := len(out); n > 0 && out[n-1].direction == run.Direction {
+			out[n-1].end = run.RunEnd
+			continue
+		}
+		out = append(out, stretch{run.RunEnd, run.Direction})
+	}
+	return out
+}
+
+// turnsText reports whether r can make text read from right to left: it is of
+// a block for such scripts, or a mark or control that sets a direction.
+func turnsText(r rune) bool {
+	switch {
+	case r < 0x590:
+		return false
+	case r < 0x900, r == 0x200f, 0x202a <= r && r <= 0x202e, 0x2066 <= r && r <= 0x2069:
+		return true
+	case 0xfb1d <= r && r <= 0xfdff, 0xfe70 <= r && r <= 0xfefe:
+		return true
+	}
+	return 0x10800 <= r && r <= 0x10fff || 0x1e800 <= r && r <= 0x1efff
+}
+
+// noFaces is for splitting text by all but its fonts.
+type noFaces struct{}
+
+func (noFaces) ResolveFace(rune) *font.Face { return nil }
 
 // joinAccents moves the bounds of runs that part a combining mark from its
 // letter, as the shaper places a mark only over a letter of its own run. The
