@@ -5,19 +5,21 @@ on:
     tags: ['v*']
   pull_request:
   workflow_dispatch:
+    inputs:
+      runner:
+        description: 'Runner for the macOS job (nomac, macos-latest, ...). Empty: the MACOS_RUNNER variable, else macos-latest'
+        required: false
+        type: string
+        default: ''
 permissions:
   contents: read
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 jobs:
-  check:
-    name: Check (${{ matrix.os }})
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, macos-latest]
-    runs-on: ${{ matrix.os }}
+  linux:
+    name: Check (Linux)
+    runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
@@ -36,3 +38,33 @@ jobs:
         with:
           version: '3.x'
       - run: task ci
+
+  # What can differ on macOS: the sandbox around the worker, the race detector
+  # and the native demos. Macs are scarce and can be billed by the minute, so
+  # this waits for Linux: a commit that is broken everywhere never queues for one.
+  #
+  # Which Macs is a setting, not an edit: the repository variable MACOS_RUNNER
+  # names the runner (nomac, say), and with none set it is GitHub's own. To try
+  # a runner first, start this workflow by hand with its name.
+  #
+  # Never use the variable in a job with a secret or a token that can write.
+  # Those stay on GitHub's runners.
+  macos:
+    name: Check (macOS)
+    needs: linux
+    runs-on: ${{ inputs.runner || vars.MACOS_RUNNER || 'macos-latest' }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version: '1.27.5'
+          cache-dependency-path: |
+            go.sum
+            examples/go.sum
+      - uses: go-task/setup-task@v2
+        with:
+          version: '3.x'
+      - run: task vet test-race build
