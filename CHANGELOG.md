@@ -1,6 +1,6 @@
 # nttypeset CHANGELOG
 
-## Unreleased
+## v0.6.0 - 2026-12-30
 
 - **Requires Go 1.27**, up from 1.26.8.
 - Update ntmediabox to v0.8.0, ntconfine to v0.5.0 and goldmark to v1.8.8.
