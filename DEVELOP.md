@@ -1,6 +1,6 @@
 # Development
 
-Use Go 1.27.5 for development and CI (the module minimum is Go 1.26.8). The
+Use Go 1.27.5 for development and CI (the module minimum is Go 1.27). The
 library is one module; `examples/` is a second module holding the demos, with a
 `replace` to the parent directory. The demos also build for the browser; see
 [Browser site](#browser-site). Installed QA tools live in `.task/bin/` and
@@ -31,7 +31,8 @@ task clean               # remove generated artifacts and installed QA tools
 
 Install [Go Task](https://taskfile.dev) and a C compiler for the race detector.
 The site checks need Node 24. `task --list-all` lists maintenance tasks. CI runs
-on Linux and macOS. All tasks use `GOWORK=off`.
+`task ci` on Linux, then the native tests on macOS, on the runner that the
+repository variable `MACOS_RUNNER` names. All tasks use `GOWORK=off`.
 
 `task vulncheck` installs govulncheck v1.9.0 into `.task/bin` and scans the
 module. It requires network access to the Go vulnerability database; failures
@@ -72,7 +73,7 @@ output needs that check before release.
 The core depends on go-text typesetting v0.3.5, NimbleMarkets/oksvg v0.1.7,
 rasterx, chroma v2.27.0, and x/image v0.49.0 (with shaped-run outline, bitmap,
 and SVG glyph rendering in `raster` adapted from `go-text/render` v0.2.1).
-The worker API also depends on ntmediabox v0.3.0 and its ntconfine dependencies.
+The worker API also depends on ntmediabox v0.8.0 and its ntconfine dependencies.
 goldmark appears only in the `goldmark` subpackage. It never depends on
 ntpicture, Bubble Tea, ntfonts, or gloss. Programs that want the embedded faces
 import ntfonts themselves and pass `ntfonts.Embedded` to `WithFonts`. The

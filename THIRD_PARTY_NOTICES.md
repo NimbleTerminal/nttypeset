@@ -127,7 +127,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-## charm.land/bubbletea/v2 v2.3.0
+## charm.land/bubbletea/v2 v2.4.2
 
 ```
 MIT License
@@ -337,7 +337,7 @@ FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM
 OTHER DEALINGS IN THE FONT SOFTWARE.
 ```
 
-## github.com/bits-and-blooms/bitset v1.30.0
+## github.com/bits-and-blooms/bitset v1.30.1
 
 ```
 Copyright (c) 2014 the bitset authors. All rights reserved.
@@ -395,7 +395,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-## github.com/charmbracelet/ultraviolet v0.0.0-20261204153200-39a299002c94
+## github.com/charmbracelet/ultraviolet v0.0.0-20261229074204-f495e02b24d4
 
 ```
 MIT License
@@ -421,7 +421,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-## github.com/charmbracelet/x/ansi v0.12.0
+## github.com/charmbracelet/x/ansi v0.12.4
 
 ```
 MIT License
@@ -663,7 +663,7 @@ For more information, please refer to <https://unlicense.org/>
 ---
 ```
 
-## github.com/lucasb-eyer/go-colorful v1.4.1
+## github.com/lucasb-eyer/go-colorful v1.5.0
 
 ```
 Copyright (c) 2013 Lucas Beyer
@@ -675,7 +675,7 @@ The above copyright notice and this permission notice shall be included in all c
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
 
-## github.com/mattn/go-runewidth v0.0.33
+## github.com/mattn/go-runewidth v0.0.34
 
 ```
 The MIT License (MIT)
@@ -839,7 +839,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-## github.com/yuin/goldmark v1.8.7
+## github.com/yuin/goldmark v1.8.8
 
 ```
 MIT License
@@ -1025,7 +1025,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-## nimbleterminal.dev/booba v0.14.0
+## nimbleterminal.dev/booba v0.16.0
 
 ```
 MIT License
@@ -1059,7 +1059,7 @@ The following files are under their respective licenses:
   * ./etc/booba.png remains **All Rights Reserved** by Neomantra Corp.  You may use it only in unmodified form and only as part of this project (e.g., in forks or distributions of the project).  You may **not** extract it for unrelated use, modify it, or redistribute it separately without explicit permission.
 ```
 
-## nimbleterminal.dev/ntconfine/pkg/confine v0.4.0
+## nimbleterminal.dev/ntconfine/pkg/confine v0.5.0
 
 ```
 MIT License
@@ -1085,7 +1085,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-## nimbleterminal.dev/ntconfine v0.4.0
+## nimbleterminal.dev/ntconfine v0.5.0
 
 ```
 Copyright (c) 2026 Neomantra Corp. All rights reserved.
@@ -1844,7 +1844,7 @@ The Go reference fonts (`Go-*.ttf`, `GoMono-*.ttf`) are unused and carry their
 own license in `LICENSE.gofont`.
 ```
 
-## nimbleterminal.dev/ntmediabox/pkg/mediabox v0.3.0
+## nimbleterminal.dev/ntmediabox/pkg/mediabox v0.8.0
 
 ```
 MIT License
@@ -1870,7 +1870,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-## nimbleterminal.dev/ntmediabox v0.3.0
+## nimbleterminal.dev/ntmediabox v0.8.0
 
 ```
 Copyright (c) 2026 Neomantra Corp. All rights reserved.
@@ -2574,7 +2574,7 @@ For more information on this, and how to apply and follow the GNU AGPL, see
 <https://www.gnu.org/licenses/>.
 ```
 
-## nimbleterminal.dev/ntpicture v0.3.1
+## nimbleterminal.dev/ntpicture v0.4.0
 
 ```
 MIT License

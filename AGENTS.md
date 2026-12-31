@@ -9,7 +9,7 @@ blocks and styled spans and rasters viewports into `*image.RGBA`. It has
 incremental layout, a shaping engine with bounded caches, a glyph-mask
 rasterizer, logical selection, and link and image hit areas. It was extracted
 from gloss's `--typeset` view. Develop with Go 1.27.5; the module minimum is
-Go 1.26.8.
+Go 1.27.
 
 What it is not:
 
@@ -79,7 +79,7 @@ want the `rasterx` fork add the replacement to their own main module; keep the
 README instructions current when changing pins.
 
 Dependencies: go-text typesetting v0.3.5, NimbleMarkets/oksvg v0.1.7, rasterx,
-chroma v2.27.0, and x/image v0.49.0. goldmark v1.8.7 and goldmark-emoji v1.0.6
+chroma v2.27.0, and x/image v0.49.0. goldmark v1.8.8 and goldmark-emoji v1.0.6
 are allowed only in the `goldmark` subpackage. The library never imports
 ntpicture, Bubble Tea, ntfonts, or gloss; the examples module imports all but
 gloss, and adds booba (`nimbleterminal.dev/booba`) and bubbles for the browser build.

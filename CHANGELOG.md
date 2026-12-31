@@ -1,5 +1,11 @@
 # nttypeset CHANGELOG
 
+## Unreleased
+
+- **Requires Go 1.27**, up from 1.26.8.
+- Update ntmediabox to v0.8.0, ntconfine to v0.5.0 and goldmark to v1.8.8.
+- Update the demos to Bubble Tea v2.4.2, ntpicture v0.4.0 and booba v0.16.0.
+
 ## v0.5.0 - 2026-12-23
 
 - Wrap inline code with the padding of its chips counted, so that a line of them stays in the content width; size table columns for that padding, and keep chips behind their text in centered and right-aligned cells.
