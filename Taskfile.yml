@@ -38,6 +38,14 @@ tasks:
   test-race:
     desc: Run tests with the race detector
     cmds: ['go test -mod=readonly -race ./...', 'go -C examples test -mod=readonly -race ./...']
+  test-upstream-rasterx:
+    desc: Run the tests as a program that does not add our rasterx fork gets the library
+    cmds:
+      - mkdir -p dist
+      - cp go.mod dist/upstream.mod
+      - cp go.sum dist/upstream.sum
+      - go mod edit -dropreplace=github.com/srwiley/rasterx dist/upstream.mod
+      - go test -mod=mod -modfile=dist/upstream.mod ./...
   fuzz:
     desc: Fuzz worker views, metadata and render round trips (10s each by default)
     vars:
@@ -191,6 +199,7 @@ tasks:
       - task: go-tidy-check
       - task: go-verify
       - task: test-race
+      - task: test-upstream-rasterx
       - task: fuzz
       - task: vet
       - task: lint

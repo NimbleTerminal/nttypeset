@@ -24,6 +24,7 @@ import (
 	xdraw "golang.org/x/image/draw"
 	"golang.org/x/image/math/fixed"
 	"golang.org/x/image/tiff"
+	"golang.org/x/image/vector"
 )
 
 const glyphQuanta = 4
@@ -265,21 +266,63 @@ func newFiller(img draw.Image, wide bool) *rasterx.Filler {
 	if wide {
 		w = max(w, vectorFloat+1)
 	}
-	return rasterx.NewFiller(w, h, &partScanner{rasterx.NewScannerGV(w, h, img, b), fixed.P(b.Min.X, b.Min.Y)})
+	return rasterx.NewFiller(w, h, &partScanner{img: img, origin: fixed.P(b.Min.X, b.Min.Y)})
 }
 
-// partScanner moves flattened outlines from a tile's coordinates to those of
-// the part of it that begins at origin.
+// partScanner fills flattened outlines, given in a tile's coordinates, into
+// img, the part of the tile that begins at origin. It is used in place of
+// rasterx.ScannerGV, which differs between upstream and our fork in where it
+// puts a picture that does not begin at (0, 0) and in when it computes in
+// floating point. Only a program's own go.mod chooses between the two.
 type partScanner struct {
-	*rasterx.ScannerGV
+	raster vector.Rasterizer
+	img    draw.Image
 	origin fixed.Point26_6
+	ink    image.Uniform
+	extent fixed.Rectangle26_6
+	drawn  bool // whether the path has a point
+}
+
+func (s *partScanner) point(p fixed.Point26_6) (x, y float32) {
+	p = p.Sub(s.origin)
+	if !s.drawn {
+		s.extent, s.drawn = fixed.Rectangle26_6{Min: p, Max: p}, true
+	}
+	s.extent.Min.X, s.extent.Max.X = min(s.extent.Min.X, p.X), max(s.extent.Max.X, p.X)
+	s.extent.Min.Y, s.extent.Max.Y = min(s.extent.Min.Y, p.Y), max(s.extent.Max.Y, p.Y)
+	return float32(p.X) / 64, float32(p.Y) / 64
 }
 
 // Start begins a contour at p.
-func (s *partScanner) Start(p fixed.Point26_6) { s.ScannerGV.Start(p.Sub(s.origin)) }
+func (s *partScanner) Start(p fixed.Point26_6) { s.raster.MoveTo(s.point(p)) }
 
 // Line continues a contour to p.
-func (s *partScanner) Line(p fixed.Point26_6) { s.ScannerGV.Line(p.Sub(s.origin)) }
+func (s *partScanner) Line(p fixed.Point26_6) { s.raster.LineTo(s.point(p)) }
+
+// Draw fills the path with the ink.
+func (s *partScanner) Draw() {
+	if s.drawn {
+		s.raster.Draw(s.img, s.img.Bounds(), &s.ink, image.Point{})
+	}
+}
+
+// Clear forgets the path.
+func (s *partScanner) Clear() { size := s.raster.Size(); s.SetBounds(size.X, size.Y) }
+
+// SetBounds sets the raster's size and forgets the path.
+func (s *partScanner) SetBounds(w, h int) { s.raster.Reset(w, h); s.drawn = false }
+
+// SetColor sets the ink, a color.Color.
+func (s *partScanner) SetColor(ink any) { s.ink.C = ink.(color.Color) }
+
+// GetPathExtent reports the bounds of the path in the part's coordinates.
+func (s *partScanner) GetPathExtent() fixed.Rectangle26_6 { return s.extent }
+
+// SetWinding does nothing: vector always fills by the nonzero rule, as glyphs need.
+func (s *partScanner) SetWinding(bool) {}
+
+// SetClip does nothing: the picture is the clip.
+func (s *partScanner) SetClip(image.Rectangle) {}
 
 // outlineArgs is how many points each segment operation has.
 var outlineArgs = map[opentype.SegmentOp]int{

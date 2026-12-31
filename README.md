@@ -54,10 +54,10 @@ modules:
 replace github.com/srwiley/rasterx => github.com/neomantra/rasterx v0.1.1
 ```
 
-Go does not inherit replacements from dependencies. To use the same `rasterx`
-fork in your application, add this directive to your application's `go.mod`,
-then run `go mod tidy`. Without it, consumers resolve the upstream `rasterx`
-module. The pinned release requires no sibling checkouts and applies to this
+Go does not inherit replacements from dependencies, so your application gets the
+upstream `rasterx` module unless you add this directive to its `go.mod` and run
+`go mod tidy`. Text looks the same with either. v0.5.0 and v0.6.0 draw no text
+without the fork; use v0.6.1 or later, or add the directive. The pinned release requires no sibling checkouts and applies to this
 repository's native and browser builds. The `oksvg` module embeds Go font
 fallbacks for text inside SVGs; these do not supply the document's `FaceSource`.
 

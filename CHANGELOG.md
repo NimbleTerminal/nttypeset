@@ -1,5 +1,9 @@
 # nttypeset CHANGELOG
 
+## Unreleased
+
+- Fix text missing from every picture in programs that do not replace `github.com/srwiley/rasterx` with our fork, which v0.5.0 and v0.6.0 needed without saying so. Text now looks the same with the fork and with upstream, and `task ci` tests both.
+
 ## v0.6.0 - 2026-12-30
 
 - **Requires Go 1.27**, up from 1.26.8.

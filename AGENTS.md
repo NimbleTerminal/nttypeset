@@ -74,7 +74,7 @@ Glyph outline and SVG glyph rendering in `raster` (adapted from
 directly and uses a versioned replacement for `rasterx`:
 `github.com/srwiley/rasterx => github.com/neomantra/rasterx v0.1.1`.
 Keep this replacement identical in root and examples `go.mod`; dependency
-replacements are not inherited. Use published versions, never sibling paths. Consumers that
+replacements are not inherited, so `task test-upstream-rasterx` tests without it. Use published versions, never sibling paths. Consumers that
 want the `rasterx` fork add the replacement to their own main module; keep the
 README instructions current when changing pins.
 
