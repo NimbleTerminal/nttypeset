@@ -2,6 +2,9 @@ module nimbleterminal.dev/nttypeset
 
 go 1.27.0
 
+// Draws no text, with no error, unless the program also adds our rasterx fork.
+retract [v0.5.0, v0.6.0]
+
 // SVG glyph rendering fork; keep this replacement in sync with examples/go.mod.
 replace github.com/srwiley/rasterx => github.com/neomantra/rasterx v0.1.1
 
